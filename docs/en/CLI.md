@@ -423,6 +423,9 @@ websculpt command import --from <dir> [--force] [--dry-run]
 - Runs L1–L3 layered validation on all commands before writing: any validation failure aborts the entire import with zero side effects, returning `VALIDATION_ERROR` with per-command error details
 - Reserved domain commands (`command`, `config`, `skill`, `daemon`, `capture`, `scope`, `explore`) are rejected during validation
 - Existing user commands: skipped by default (status `skipped`), overwritten with `--force` (status `overwritten`)
+- A new version is fully written before it replaces the old one; a failed commit leaves the old version intact and restores it when possible
+- A batch stops after the first write failure: completed commands keep their actual status, the failing command is marked `failed`, and unprocessed commands are marked `not_attempted`; the response includes the complete `results`, with `success: false` and the top-level code `IMPORT_ERROR`
+- When restoring the previous version fails, the failed entry carries `recoveryPath` pointing at the preserved copy
 - `--dry-run` performs no writes and does not rebuild the registry index
 
 **Result status per command**
@@ -432,6 +435,8 @@ websculpt command import --from <dir> [--force] [--dry-run]
 | `installed` | Newly installed command |
 | `overwritten` | Existing command replaced via `--force` |
 | `skipped` | Existing command skipped (no `--force`) |
+| `failed` | Command whose write failed, with `error: { code, message }`; includes `recoveryPath` when restoring the previous version failed |
+| `not_attempted` | Command not executed because an earlier write failed |
 
 ---
 

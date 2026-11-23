@@ -324,17 +324,45 @@ export interface CommandExportResult {
 	warnings?: ValidationDetail[];
 }
 
-/** A single entry in the import results summary. */
-export interface ImportEntry {
+/** An import entry with a non-failure status: installed, overwritten, skipped, or not attempted. */
+export interface ImportCommandEntry {
 	command: string;
-	status: "installed" | "overwritten" | "skipped";
+	status: "installed" | "overwritten" | "skipped" | "not_attempted";
 }
 
-/** Result shape for a successful command import. */
-export interface CommandImportResult {
+/** A command import entry whose write failed. */
+export interface ImportFailureEntry {
+	command: string;
+	status: "failed";
+	error: {
+		code: string;
+		message: string;
+	};
+	/** Location of the preserved previous version when restoring it failed. */
+	recoveryPath?: string;
+}
+
+/** A single entry in the import results summary. */
+export type ImportEntry = ImportCommandEntry | ImportFailureEntry;
+
+/** Result shape for a fully completed command import. */
+export interface CommandImportSuccessResult {
 	success: true;
 	results: ImportEntry[];
 }
+
+/** Result shape for an import stopped by a command write failure. */
+export interface CommandImportFailureResult {
+	success: false;
+	error: {
+		code: "IMPORT_ERROR";
+		message: string;
+	};
+	results: ImportEntry[];
+}
+
+/** Union of command import outcomes. */
+export type CommandImportResult = CommandImportSuccessResult | CommandImportFailureResult;
 
 /** Union of all meta command result shapes. */
 export type MetaCommandResult =

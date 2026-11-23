@@ -9,6 +9,7 @@ import type {
 	CommandRemoveResult,
 	CommandShowResult,
 	CommandValidateResult,
+	ImportEntry,
 	MetaCommandResult,
 } from "../types.js";
 
@@ -201,40 +202,42 @@ export function renderExportResult(result: CommandExportResult): void {
 }
 
 export function isCommandImportResult(r: MetaCommandResult): r is CommandImportResult {
-	if (!r.success || !("results" in r) || !Array.isArray((r as CommandImportResult).results)) return false;
-	const arr = (r as CommandImportResult).results;
-	if (arr.length === 0) return true;
-	const first = arr[0] as unknown as Record<string, unknown>;
-	return "command" in first;
+	if (!("results" in r) || !Array.isArray(r.results)) return false;
+	const first = r.results[0];
+	return first !== undefined && "command" in first;
 }
 
+const IMPORT_SECTIONS = [
+	{ status: "installed", title: "Installed" },
+	{ status: "overwritten", title: "Overwritten" },
+	{ status: "skipped", title: "Skipped" },
+	{ status: "failed", title: "Failed" },
+	{ status: "not_attempted", title: "Not attempted" },
+] as const satisfies ReadonlyArray<{ status: ImportEntry["status"]; title: string }>;
+
 export function renderImportResult(result: CommandImportResult): void {
-	const byStatus = {
-		installed: result.results.filter((e) => e.status === "installed"),
-		overwritten: result.results.filter((e) => e.status === "overwritten"),
-		skipped: result.results.filter((e) => e.status === "skipped"),
-	};
+	let printedSection = false;
 
-	if (byStatus.installed.length > 0) {
-		console.log(`Installed ${byStatus.installed.length} command(s):`);
-		for (const entry of byStatus.installed) {
+	for (const { status, title } of IMPORT_SECTIONS) {
+		const entries = result.results.filter((entry) => entry.status === status);
+		if (entries.length === 0) continue;
+
+		if (printedSection) console.log("");
+		printedSection = true;
+
+		console.log(`${title} ${entries.length} command(s):`);
+		for (const entry of entries) {
 			console.log(`  ${entry.command}`);
+			if (entry.status !== "failed") continue;
+			console.log(`    ${entry.error.code}: ${entry.error.message}`);
+			if (entry.recoveryPath) {
+				console.log(`    Previous version kept at ${entry.recoveryPath}`);
+			}
 		}
 	}
 
-	if (byStatus.overwritten.length > 0) {
-		if (byStatus.installed.length > 0) console.log("");
-		console.log(`Overwritten ${byStatus.overwritten.length} command(s):`);
-		for (const entry of byStatus.overwritten) {
-			console.log(`  ${entry.command}`);
-		}
-	}
-
-	if (byStatus.skipped.length > 0) {
-		if (byStatus.installed.length > 0 || byStatus.overwritten.length > 0) console.log("");
-		console.log(`Skipped ${byStatus.skipped.length} existing command(s):`);
-		for (const entry of byStatus.skipped) {
-			console.log(`  ${entry.command}`);
-		}
+	if (!result.success) {
+		if (printedSection) console.log("");
+		console.log(`${result.error.code}: ${result.error.message}`);
 	}
 }

@@ -80,12 +80,14 @@ import {
  * Static registry of human-format renderers.
  *
  * Order matters: the first matching predicate wins.
- * Error renderers are registered first per the contract.
+ * Import results are matched before the generic error renderer so a partial failure
+ * keeps its per-command results instead of rendering only the top-level error.
  * Several predicates overlap at runtime (e.g. message-based results, line-based
  * results, skill results) but their renderers are behaviourally identical, so
  * whichever matches first produces correct output.
  */
 export const renderers: AnyRenderer[] = [
+	register(isCommandImportResult, renderImportResult),
 	register(isMetaCommandError, renderError),
 	register(isCommandDraftResult, renderDraftResult),
 	register(isExploreNewResult, renderExploreNewResult),
@@ -96,7 +98,6 @@ export const renderers: AnyRenderer[] = [
 	register(isCaptureStatusResult, renderCaptureStatusResult),
 	register(isCommandCreateResult, renderCreateResult),
 	register(isCommandExportResult, renderExportResult),
-	register(isCommandImportResult, renderImportResult),
 	register(isCommandListResult, renderListResult),
 	register(isCommandDomainsResult, renderDomainsResult),
 	register(isDaemonStatusResult, renderDaemonStatus),

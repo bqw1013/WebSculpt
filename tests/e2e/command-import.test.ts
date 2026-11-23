@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -15,6 +15,35 @@ interface CommandImportResult {
 	success: boolean;
 	results?: Array<{ command: string; status: string }>;
 	error?: { code: string; message: string; details?: Array<{ code: string; level: string }> };
+}
+
+const replacementCode = 'export default async function() { return { version: "replacement" }; }\n';
+
+async function pathExists(path: string): Promise<boolean> {
+	try {
+		await access(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Lists leftover `import-*` staging directories under the WebSculpt root. */
+async function listWorkDirs(websculptRoot: string): Promise<string[]> {
+	try {
+		return (await readdir(websculptRoot)).filter((name) => name.startsWith("import-"));
+	} catch {
+		return [];
+	}
+}
+
+async function readCommandCode(homeDir: string, domain: string, action: string): Promise<string> {
+	return await readFile(websculptPath(homeDir, "commands", domain, action, "command.js"), "utf8");
+}
+
+/** Replaces the entry file inside an export package so imports can prove which version landed. */
+async function overwritePackageEntryFile(exportDir: string, commandId: string): Promise<void> {
+	await writeFile(join(exportDir, "commands", commandId, "command.js"), replacementCode, "utf8");
 }
 
 /**
@@ -69,7 +98,10 @@ describe("command import", () => {
 		expect(installedManifest.id).toBe("notes-save");
 		expect(installedManifest.domain).toBe("notes");
 		expect(installedManifest.action).toBe("save");
-	});
+		// The entry file matches the exported source, not a partial or stale copy.
+		expect(await readCommandCode(targetHome, "notes", "save")).toBe(notesSavePackage.code);
+		expect(await listWorkDirs(websculptPath(targetHome))).toEqual([]);
+	}, 120_000); // Exporting and importing the full builtin library exceeds the default timeout under load.
 
 	it("skips existing commands by default", async () => {
 		// Create export package with two commands
@@ -78,6 +110,7 @@ describe("command import", () => {
 		await registerUserCommand(sourceHome, "note-save-package", notesSavePackage);
 		await registerUserCommand(sourceHome, "note-delete-package", notesDeletePackage);
 		const exportDir = await createExportPackage(sourceHome, "export-pkg", ["notes/save", "notes/delete"]);
+		await overwritePackageEntryFile(exportDir, "notes/save");
 
 		// Pre-register one of the commands in the target home
 		const targetHome = await createIsolatedHome();
@@ -99,6 +132,8 @@ describe("command import", () => {
 		expect(skipped[0].command).toBe("notes/save");
 		expect(installed).toHaveLength(1);
 		expect(installed[0].command).toBe("notes/delete");
+		// The skipped command keeps its previous files untouched.
+		expect(await readCommandCode(targetHome, "notes", "save")).toBe(notesSavePackage.code);
 	});
 
 	it("overwrites existing commands with --force", async () => {
@@ -106,6 +141,7 @@ describe("command import", () => {
 		tempDirs.push(sourceHome);
 		await registerUserCommand(sourceHome, "note-save-package", notesSavePackage);
 		const exportDir = await createExportPackage(sourceHome, "export-pkg", ["notes/save"]);
+		await overwritePackageEntryFile(exportDir, "notes/save");
 
 		const targetHome = await createIsolatedHome();
 		tempDirs.push(targetHome);
@@ -121,13 +157,44 @@ describe("command import", () => {
 		expect(payload.success).toBe(true);
 		expect(payload.results).toHaveLength(1);
 		expect(payload.results?.[0].status).toBe("overwritten");
+		// The overwrite installed the package's entry file, not the pre-registered copy.
+		expect(await readCommandCode(targetHome, "notes", "save")).toBe(replacementCode);
+		expect(await listWorkDirs(websculptPath(targetHome))).toEqual([]);
 	});
 
-	it("validates and reports conflicts without writing with --dry-run", async () => {
+	it("reports the planned overwrite without writing with --dry-run", async () => {
 		const sourceHome = await createIsolatedHome();
 		tempDirs.push(sourceHome);
 		await registerUserCommand(sourceHome, "note-save-package", notesSavePackage);
 		const exportDir = await createExportPackage(sourceHome, "export-pkg", ["notes/save"]);
+		await overwritePackageEntryFile(exportDir, "notes/save");
+
+		const targetHome = await createIsolatedHome();
+		tempDirs.push(targetHome);
+		await registerUserCommand(targetHome, "note-save-package", notesSavePackage);
+
+		const result = await runSourceCli(
+			["command", "import", "--from", exportDir, "--force", "--dry-run", "--format", "json"],
+			targetHome,
+		);
+		const payload = parseJsonOutput<CommandImportResult>(result.stdout);
+
+		expect(result.exitCode).toBe(0);
+		expect(payload.success).toBe(true);
+		expect(payload.results).toHaveLength(1);
+		expect(payload.results?.[0].status).toBe("overwritten");
+
+		// The preview leaves the existing command and the work root untouched.
+		expect(await readCommandCode(targetHome, "notes", "save")).toBe(notesSavePackage.code);
+		expect(await listWorkDirs(websculptPath(targetHome))).toEqual([]);
+	});
+
+	it("reports a planned skip during dry-run without writing anything", async () => {
+		const sourceHome = await createIsolatedHome();
+		tempDirs.push(sourceHome);
+		await registerUserCommand(sourceHome, "note-save-package", notesSavePackage);
+		const exportDir = await createExportPackage(sourceHome, "export-pkg", ["notes/save"]);
+		await overwritePackageEntryFile(exportDir, "notes/save");
 
 		const targetHome = await createIsolatedHome();
 		tempDirs.push(targetHome);
@@ -143,14 +210,7 @@ describe("command import", () => {
 		expect(payload.success).toBe(true);
 		expect(payload.results).toHaveLength(1);
 		expect(payload.results?.[0].status).toBe("skipped");
-
-		// Verify nothing was written
-		try {
-			await readJsonFile(websculptPath(targetHome, "registry-index.json"));
-			// eslint-disable-next-line @typescript-eslint/no-unused-vars
-		} catch {
-			// Expected: registry index should not exist if no write happened
-		}
+		expect(await readCommandCode(targetHome, "notes", "save")).toBe(notesSavePackage.code);
 	});
 
 	it("returns MISSING_COMMANDS_DIR when package has no commands/ directory", async () => {
@@ -252,13 +312,9 @@ describe("command import", () => {
 		expect(payload.error?.code).toBe("VALIDATION_ERROR");
 		expect(payload.error?.details).toBeDefined();
 
-		// Verify nothing was written to target
-		try {
-			await readJsonFile(websculptPath(targetHome, "registry-index.json"));
-			// eslint-disable-next-line @typescript-eslint/no-unused-vars
-		} catch {
-			// Expected: registry index should not exist
-		}
+		// Validation aborts before any command directory or work directory is created.
+		expect(await pathExists(websculptPath(targetHome, "commands", "broken", "action"))).toBe(false);
+		expect(await listWorkDirs(websculptPath(targetHome))).toEqual([]);
 	});
 
 	it("handles import without index.json by scanning commands/ directly", async () => {

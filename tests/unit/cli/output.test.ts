@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CommandImportResult } from "../../../src/cli/output/types.js";
 import type { CaptureNewResult } from "../../../src/cli/output.js";
 import { renderOutput } from "../../../src/cli/output.js";
 
@@ -178,6 +179,80 @@ describe("renderOutput", () => {
 		expect(logSpy).toHaveBeenCalledWith("Capture workspace created at /tmp/.websculpt/captures/github-trending");
 		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("github/get-trending"));
 		expect(logSpy).toHaveBeenCalledWith("Next: websculpt capture status github-trending");
+		logSpy.mockRestore();
+	});
+
+	it("renders a partial import failure with every status and the preserved version", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(
+			{
+				success: false,
+				error: { code: "IMPORT_ERROR", message: 'Failed to install "notes/save": disk full' },
+				results: [
+					{ command: "notes/list", status: "installed" },
+					{
+						command: "notes/save",
+						status: "failed",
+						error: { code: "INSTALL_ERROR", message: "Unable to commit the staged command: disk full" },
+						recoveryPath: "/tmp/.websculpt/import-abc/backup",
+					},
+					{ command: "notes/delete", status: "not_attempted" },
+				],
+			},
+			"human",
+		);
+
+		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
+		expect(logSpy).toHaveBeenCalledWith("  notes/list");
+		expect(logSpy).toHaveBeenCalledWith("Failed 1 command(s):");
+		expect(logSpy).toHaveBeenCalledWith("  notes/save");
+		expect(logSpy).toHaveBeenCalledWith("    INSTALL_ERROR: Unable to commit the staged command: disk full");
+		expect(logSpy).toHaveBeenCalledWith("    Previous version kept at /tmp/.websculpt/import-abc/backup");
+		expect(logSpy).toHaveBeenCalledWith("Not attempted 1 command(s):");
+		expect(logSpy).toHaveBeenCalledWith("  notes/delete");
+		expect(logSpy).toHaveBeenCalledWith('IMPORT_ERROR: Failed to install "notes/save": disk full');
+		expect(process.exitCode).toBe(1);
+		logSpy.mockRestore();
+	});
+
+	it("prints a partial import failure with its results as JSON in json mode", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const result: CommandImportResult = {
+			success: false,
+			error: { code: "IMPORT_ERROR", message: "import stopped" },
+			results: [
+				{ command: "notes/list", status: "installed" },
+				{ command: "notes/save", status: "failed", error: { code: "INSTALL_ERROR", message: "disk full" } },
+				{ command: "notes/delete", status: "not_attempted" },
+			],
+		};
+
+		renderOutput(result, "json");
+
+		expect(logSpy).toHaveBeenCalledWith(JSON.stringify(result, null, 2));
+		expect(process.exitCode).toBe(1);
+		logSpy.mockRestore();
+	});
+
+	it("groups a completed import by installed, overwritten and skipped status", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(
+			{
+				success: true,
+				results: [
+					{ command: "notes/list", status: "installed" },
+					{ command: "notes/save", status: "overwritten" },
+					{ command: "notes/delete", status: "skipped" },
+				],
+			},
+			"human",
+		);
+
+		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
+		expect(logSpy).toHaveBeenCalledWith("Overwritten 1 command(s):");
+		expect(logSpy).toHaveBeenCalledWith("Skipped 1 command(s):");
 		logSpy.mockRestore();
 	});
 });

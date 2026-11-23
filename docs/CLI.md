@@ -423,6 +423,9 @@ websculpt command import --from <dir> [--force] [--dry-run]
 - 导入前对所有命令执行 L1–L3 分层校验：任一命令校验不通过则整体终止，不写入任何文件，返回 `VALIDATION_ERROR` 及 per-command 错误详情
 - 保留域命令（`command`、`config`、`skill`、`daemon`、`capture`、`scope`、`explore`）在校验阶段被拒绝
 - 同名用户命令已存在时：默认跳过（状态 `skipped`），`--force` 覆盖（状态 `overwritten`）
+- 覆盖前先完整写入新版本，成功后才替换旧版本；提交失败时不会破坏旧版本，并会尝试恢复
+- 批量导入在首个写入失败后停止：已完成命令保留实际状态，失败命令标记 `failed`，未执行命令标记 `not_attempted`；响应 `success: false`，顶层错误码仍为 `IMPORT_ERROR`，并包含完整的 `results`
+- 旧版本恢复失败时，失败条目附带 `recoveryPath`，指向保留的副本
 - `--dry-run` 模式下不执行任何写入操作，也不重建 registry index
 
 **结果状态**
@@ -434,6 +437,8 @@ websculpt command import --from <dir> [--force] [--dry-run]
 | `installed` | 新安装的命令 |
 | `overwritten` | 使用 `--force` 覆盖的已有命令 |
 | `skipped` | 已存在且未使用 `--force` 而跳过的命令 |
+| `failed` | 写入失败的命令，附带 `error: { code, message }`；旧版本恢复失败时附带 `recoveryPath` |
+| `not_attempted` | 因前序命令写入失败而未执行的命令 |
 
 ---
 

@@ -1,13 +1,14 @@
-import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { USER_COMMANDS_DIR } from "../../../infra/paths.js";
 import type { CommandManifest, ValidationDetail } from "../../../types/index.js";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
-import type { CommandImportResult } from "../../output/types.js";
+import type { CommandImportResult, ImportEntry, ImportFailureEntry } from "../../output/types.js";
 import type { MetaCommandResult } from "../../output.js";
 import { renderOutput } from "../../output.js";
+import { CommandInstallationError, installCommand, planCommandInstallation } from "../lib/command-installation.js";
 import { isLoadError, loadCommandSource } from "../lib/command-source-loader.js";
 import { validateCommandSource } from "../lib/command-validation.js";
 
@@ -157,10 +158,48 @@ async function validateImportPackage(fromDir: string): Promise<{
 	return { valid, errors };
 }
 
-/** Result of installing a single command from the import package. */
-interface InstallEntry {
-	command: string;
-	status: "installed" | "overwritten" | "skipped";
+/** A validated command resolved to its package source and installation target. */
+interface ImportTarget {
+	id: string;
+	sourceDir: string;
+	targetDir: string;
+}
+
+/** Resolves validated command identifiers to their package and installation paths. */
+function resolveImportTargets(commandsDir: string, commandIds: string[]): ImportTarget[] {
+	return commandIds.map((id) => {
+		const parts = splitCommandId(id);
+		if (!parts) {
+			// discoverCommandsFromDir only yields "<domain>/<action>" identifiers, so a parse failure means an invariant was violated.
+			throw new Error(`Unresolved command identifier: ${id}`);
+		}
+		return {
+			id,
+			sourceDir: join(commandsDir, parts.domain, parts.action),
+			targetDir: join(USER_COMMANDS_DIR, parts.domain, parts.action),
+		};
+	});
+}
+
+function toFailureEntry(command: string, error: CommandInstallationError): ImportFailureEntry {
+	return {
+		command,
+		status: "failed",
+		error: { code: "INSTALL_ERROR", message: error.message },
+		recoveryPath: error.recoveryPath,
+	};
+}
+
+function hasCommittedWrite(results: ImportEntry[]): boolean {
+	return results.some((entry) => entry.status === "installed" || entry.status === "overwritten");
+}
+
+async function rebuildIndexBestEffort(): Promise<void> {
+	try {
+		await rebuildIndex();
+	} catch {
+		// Silent failure: next startup will rebuild the index.
+	}
 }
 
 /**
@@ -169,7 +208,7 @@ interface InstallEntry {
  * Flow:
  * 1. Validate the package structure (commands dir must exist, index.json consistency).
  * 2. Validate every command (L1–L3). Abort if any fail.
- * 3. Install each valid command, respecting --force and --dry-run.
+ * 3. Dry-run plans each install; otherwise install sequentially and stop at the first write failure.
  */
 export async function handleCommandImport(options: {
 	from: string;
@@ -253,62 +292,51 @@ export async function handleCommandImport(options: {
 			return result;
 		}
 
-		// Install commands (or simulate for dry-run)
-		const results: InstallEntry[] = [];
+		const targets = resolveImportTargets(commandsDir, valid);
+		const force = options.force ?? false;
 
-		for (const cmdId of valid) {
-			const parts = splitCommandId(cmdId);
-			if (!parts) continue;
-			const { domain, action } = parts;
-			const sourceCmdDir = join(commandsDir, domain, action);
-			const targetCmdDir = join(USER_COMMANDS_DIR, domain, action);
-
-			// Check if target already exists
-			let exists = false;
-			try {
-				await access(targetCmdDir);
-				exists = true;
-			} catch {
-				// Does not exist
+		if (options.dryRun) {
+			const results: ImportEntry[] = [];
+			for (const target of targets) {
+				results.push({ command: target.id, status: await planCommandInstallation(target.targetDir, { force }) });
 			}
-
-			if (exists && !options.force) {
-				results.push({ command: cmdId, status: "skipped" });
-				continue;
-			}
-
-			if (options.dryRun) {
-				results.push({ command: cmdId, status: exists ? "overwritten" : "installed" });
-				continue;
-			}
-
-			// Write the command
-			if (exists) {
-				// Remove existing before overwriting
-				await rm(targetCmdDir, { recursive: true, force: true });
-			}
-			await mkdir(targetCmdDir, { recursive: true });
-
-			// Copy all files from the source command directory
-			const dirEntries = await readdir(sourceCmdDir, { withFileTypes: true });
-			for (const entry of dirEntries) {
-				if (!entry.isFile()) continue;
-				const sourcePath = join(sourceCmdDir, entry.name);
-				const targetPath = join(targetCmdDir, entry.name);
-				await writeFile(targetPath, await readFile(sourcePath));
-			}
-
-			results.push({ command: cmdId, status: exists ? "overwritten" : "installed" });
+			return { success: true, results };
 		}
 
-		// Rebuild index (unless dry-run)
-		if (!options.dryRun) {
+		const results: ImportEntry[] = [];
+
+		for (const [index, target] of targets.entries()) {
 			try {
-				await rebuildIndex();
-			} catch {
-				// Silent failure: next startup will rebuild the index.
+				results.push({
+					command: target.id,
+					status: await installCommand(target.sourceDir, target.targetDir, { force }),
+				});
+			} catch (err) {
+				// Only normalized install failures map to partial results; anything else is a bug.
+				if (!(err instanceof CommandInstallationError)) throw err;
+
+				results.push(toFailureEntry(target.id, err));
+				for (const remaining of targets.slice(index + 1)) {
+					results.push({ command: remaining.id, status: "not_attempted" });
+				}
+
+				if (hasCommittedWrite(results)) {
+					await rebuildIndexBestEffort();
+				}
+
+				const result: CommandImportResult = {
+					success: false,
+					error: {
+						code: "IMPORT_ERROR",
+						message: `Failed to install "${target.id}": ${err.message}`,
+					},
+					results,
+				};
+				return result;
 			}
 		}
+
+		await rebuildIndexBestEffort();
 
 		const result: CommandImportResult = {
 			success: true,
