@@ -1,0 +1,40 @@
+/* `text` blocks -- directory trees, architecture diagrams, plain output --
+   render as a dark terminal panel in both color schemes, while `bash` blocks
+   keep the theme surface. Shade tells a command apart from a display-only
+   block before a word is read.
+
+   The panel owns its surface, text, and control colors outright. Values
+   inherited from the active scheme (light or dark) would otherwise land
+   dark-on-dark here, which is also why the copy button and its "copied"
+   tooltip are restyled below rather than left to the theme variables. */
+
+.vp-doc div.language-text {
+  background-color: #1d2125;
+  border: 1px solid #444c56;
+}
+
+.vp-doc div.language-text code {
+  color: #c9d1d9;
+}
+
+.vp-doc div.language-text span.lang {
+  color: #8b949e;
+}
+
+.vp-doc div.language-text > button.copy {
+  border-color: #444c56;
+  background-color: #1d2125;
+}
+
+.vp-doc div.language-text > button.copy:hover,
+.vp-doc div.language-text > button.copy.copied {
+  border-color: #57606a;
+  background-color: #2d333b;
+}
+
+.vp-doc div.language-text > button.copy.copied::before,
+.vp-doc div.language-text > button.copy:hover.copied::before {
+  border-color: #57606a;
+  background-color: #2d333b;
+  color: #c9d1d9;
+}

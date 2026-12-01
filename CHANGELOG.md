@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Promoted `devto` (9 commands) and `wikipedia` (12 commands) from user commands to builtin commands; the builtin library now covers **26 platforms / 185 commands**. README.md and README_zh.md platform tables updated accordingly.
 
+### Changed
+
+- Docs site now builds with VitePress (Node) instead of MkDocs (Python/uv): `npm run docs:dev` / `docs:build` / `docs:preview` replace the old `docs:serve`; site configuration lives in `docs/.vitepress/`.
+
+### Removed
+
+- `mkdocs.yml`, `pyproject.toml`, and `docs/stylesheets/`; the Python docs toolchain is no longer required.
+
 ## [0.4.0] - 2026-08-24
 
 ### Added

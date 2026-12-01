@@ -73,11 +73,8 @@ tmp/
 # OpenSpec working files
 openspec/
 
-# MkDocs build output
-site/
-
-# Python toolchain (uv) used by the docs build
-.venv/
+# VitePress dev cache (the built site lands in docs/.vitepress/dist, covered by dist/)
+docs/.vitepress/cache/
 
 
 
