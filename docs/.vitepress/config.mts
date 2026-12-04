@@ -36,6 +36,7 @@ const zhNav = [
 	{ text: "架构", link: "/Architecture" },
 	{ text: "Capture", link: "/Capture" },
 	{ text: "Daemon", link: "/Daemon" },
+	{ text: "Auth", link: "/Auth" },
 ];
 
 const enNav = [
@@ -94,6 +95,13 @@ export default defineConfig({
 					options: { tokenize: tokenizeForSearch },
 				},
 			},
+		},
+	},
+	vite: {
+		server: {
+			// Bind IPv4 loopback explicitly so Windows browsers (and proxies) resolving
+			// localhost to 127.0.0.1 don't hit connection refused when Node defaults to ::1.
+			host: "127.0.0.1",
 		},
 	},
 });
