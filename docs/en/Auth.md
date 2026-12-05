@@ -1,7 +1,7 @@
 # WebSculpt Authentication and Credentials
 
 ::: info Implementation status
-The credential capabilities delivered by the KeePassXC auto-login change — `websculpt secret list/check`, `ctx.secrets`, account/password auto-login, and secret redaction — are implemented. Manual login (`--wait`, `MANUAL_LOGIN_REQUIRED`), `ctx.waitUntil()`, `ctx.clearDomainStorage()`, and `logout` belong to a follow-up change and are not implemented yet.
+`websculpt secret list/check`, `secrets` declarations, `ctx.secrets.get()`, account/password auto-login, manual login (`--wait`, `ctx.waitUntil()`), `ctx.clearDomainStorage()`, `logout`, session lifecycle, `Ctrl+C` cancellation, and secret redaction are implemented. Verified on Windows 11 with Chrome 158 against a controlled site; macOS, Linux, and other browser versions are not verified. See [`Auth-Design.md`](./Auth-Design.md) for implementation details and verification records.
 :::
 
 > This document is intended for WebSculpt users and AI agents. It describes the design boundaries of multi-platform login-state management, daily usage, environment preparation, the authentication command interface and authoring rules, and the CLI error-code contract. Implementers should also see the runtime decisions and key-scenario rules already settled in [`Auth-Design.md`](./Auth-Design.md).
@@ -12,7 +12,7 @@ The credential capabilities delivered by the KeePassXC auto-login change — `we
 
 WebSculpt reuses the login state of an already-open browser, but over long-term use login states expire and re-login is needed when switching machines. Writing account credentials into scripts or command lines, however, exposes plaintext to logs and AI context.
 
-This design solves both problems with **unified authentication commands + external password-vault isolation**: platforms that support automatic login renew silently, platforms that require manual verification such as QR code or SMS support foreground completion, and plaintext passwords stay inside the local runtime throughout.
+This design solves both problems with **unified authentication commands + external password-vault isolation**: platforms that support automatic login renew silently, platforms that require manual verification such as QR code or SMS support interactive waiting, and plaintext passwords stay inside the local runtime throughout.
 
 ![WebSculpt authentication and credential isolation boundary](../assets/auth-boundary-en.svg)
 
@@ -63,18 +63,17 @@ The same `<domain>/login` command behaves differently on platforms with differen
 | **SSO one-click login** | Medium, Product Hunt | One click completes via the already logged-in Google / GitHub primary account in the browser | No |
 | **Account credentials (+ optional 2FA)** | GitHub, Reddit | Reads the current `domain` credentials and TOTP code, submits automatically, and verifies the login state | Yes |
 | **Email Magic Link** | Substack | Prefers the platform's SSO; falls back to manual login when no SSO is available | No |
-| **QR code / SMS / strong risk control** | Zhihu, Xiaohongshu, Douyin, Bilibili, Weibo | Returns that manual login is required immediately by default; `--wait` enters foreground waiting | No |
+| **QR code / SMS / strong risk control** | Zhihu, Xiaohongshu, Douyin, Bilibili, Weibo | Returns that manual login is required immediately by default; `--wait` waits for manual verification | No |
 | **Login-free** | arXiv, Hacker News (read-only) | No `login` or `logout` command is provided | No |
 
-### 2.3 QR Code and Foreground Completion (`--wait`)
+### 2.3 QR Code and Interactive Waiting (`--wait`)
 
-For QR code, SMS code, or slider risk-control platforms, the `login` command supports the optional `--wait` flag to distinguish background automatic invocation from foreground manual completion:
+For QR code, SMS code, or slider risk-control platforms, the `login` command supports the boolean `--wait` parameter to distinguish immediate return from waiting for manual verification:
 
-- **Return immediately by default** (`websculpt xiaohongshu login`): intended for background automatic invocation. After opening the login page and confirming manual intervention is required, the tab is closed immediately and an error indicating manual login is required is returned.
-- **Foreground wait mode** (`websculpt xiaohongshu login --wait`): intended for interactive completion. The command keeps running and polls the login state; after the QR scan or verification completes, it closes the tab automatically and returns `loggedIn: true`.
-- **Reclamation on abnormal exit**: if a timeout occurs, `Ctrl+C` is pressed, or the browser tab is closed manually during the foreground wait, the runtime immediately aborts the wait, reclaims the tab, and returns an error indicating manual login is required.
-
-> **Not yet implemented:** `--wait` and the `MANUAL_LOGIN_REQUIRED` interaction contract are delivered by the follow-up manual-login change. This section describes the target user contract.
+- **Return immediately by default** (`websculpt xiaohongshu login`): after opening the login page and confirming manual intervention is required, the tab is closed immediately and an error indicating manual login is required is returned.
+- **Wait mode** (`websculpt xiaohongshu login --wait`): opens the login page and keeps waiting. Complete the QR scan or verification in the page; the command then finishes automatically, reclaims the tab, and returns `loggedIn: true`.
+- **Reclamation on timeout or manual close**: if a timeout occurs or the browser tab is closed manually during the wait, the runtime immediately aborts the wait, reclaims the tab, and returns `MANUAL_LOGIN_REQUIRED` with `reason: "timeout"` or `"page_closed"`.
+- **Cancellation (`Ctrl+C`)**: the first `Ctrl+C` requests a cooperative cancel; the command returns `reason: "aborted"` and the CLI exits with code `130`. A second `Ctrl+C` exits immediately, while the daemon still performs bounded tab cleanup after the disconnect.
 
 ### 2.4 Daily Usage Flow
 
@@ -84,7 +83,7 @@ Daily capture executes business commands directly and only enters the authentica
 2. Run the platform's `websculpt <domain> login`:
    - Account/password or SSO platforms complete login silently and return success.
    - QR code or risk-control platforms return `MANUAL_LOGIN_REQUIRED` and the login page URL.
-3. If `MANUAL_LOGIN_REQUIRED` is returned, run `websculpt <domain> login --wait` to open the login page and finish automatically after the QR scan or verification.
+3. If `MANUAL_LOGIN_REQUIRED` is returned, start `websculpt <domain> login --wait`, complete the QR scan or verification in the opened page, and let the command finish automatically.
 4. Once login is restored, re-run the original business command.
 
 ---
@@ -188,6 +187,18 @@ A command that needs to read the password vault declares the required fields via
 | **`optional`** | Empty is not treated as missing | Returns `undefined` when unreadable |
 | **Undeclared** | Not checked | No read permission (`ctx.secrets` is not injected when `secrets` is absent) |
 
+Commands that need a valueless switch (such as the manual-login `wait`) declare `type` explicitly in `parameters`:
+
+```jsonc
+"parameters": [
+  { "name": "wait", "type": "boolean", "description": "Wait for manual verification" }
+]
+```
+
+- `type` accepts only `"string"` or `"boolean"`; when omitted, the existing value-option behavior (`--name <value>`) is preserved.
+- An omitted boolean reaches the handler as `"false"` even without a declared default; a declared default must be a JSON boolean.
+- Existing parameters without `type` need no migration; a parameter with a boolean default but no `type` still behaves as a value option. Parameters that declare `type: "integer"` or another unsupported value must change it to `"string"`; otherwise validation returns `INVALID_PARAM_TYPE`.
+
 ### 4.2 Runtime Utility Interface (`ctx`)
 
 Browser commands use the optional fourth parameter `ctx` to access authentication utilities provided by the runtime, remaining compatible with existing three-parameter scripts:
@@ -209,14 +220,14 @@ export default async (page, params, cwd, ctx) => {
 | Method | Use case | Runtime guarantees |
 | :--- | :--- | :--- |
 | `ctx.secrets.get(field)` | Account/password auto-login | Unlocks the vault only on first call; `password` / `totp` in output and exceptions are automatically redacted to `***` (`username` is preserved) |
-| `ctx.waitUntil(check, options?)` | Interactive waiting such as QR scan | Uniformly watches timeout, `Ctrl+C`, and manual page close; closes the tab on any exit path |
-| `ctx.clearDomainStorage(domains)` | `logout` local session cleanup | Clears only the passed site domains; does not affect other platforms or shared primary accounts |
+| `ctx.waitUntil(check, options?)` | Interactive waiting such as QR scan | Immediate first check without overlapping checks; watches timeout, cooperative cancellation, and manual close. The wait itself does not close the page; the executor closes `login` tabs on every exit path |
+| `ctx.clearDomainStorage(domains)` | `logout` local session cleanup | Exact Cookie domains; clears localStorage for locatable origins and sessionStorage for the current injected page only; does not affect other platforms or shared primary accounts |
 
-> **Not yet implemented:** `ctx.waitUntil()` and `ctx.clearDomainStorage()` are delivered by the follow-up manual-login and session-lifecycle change. `ctx.secrets` is implemented by the current change.
+`ctx.waitUntil()` defaults to a 120-second timeout and a 1-second interval; `timeoutMs` and `intervalMs` must be finite positive numbers. Exceptions thrown by the check propagate unchanged and are never converted into logged-out, timeout, or closed-page results. `ctx.clearDomainStorage()` clears Cookie domains exactly (case-insensitive; `github.com` and `.github.com` are independent targets), clears localStorage for the canonical HTTPS origin (`https://<hostname>`) and the current page origin, and clears sessionStorage only after confirming an exact hostname match inside one page task; it does not promise to clear other tabs, all subdomains, IndexedDB, or Service Workers. Invalid input fails before any storage is modified.
 
 ### 4.3 Typical Command Examples
 
-The following examples show the basic structure of `auth-status`, account/password `login`, QR code `login (--wait)`, and `logout` (`checkAuthStatus` in `login` is the login-state detection logic reused by each platform). The `--wait` and `logout` examples belong to a follow-up change and are not implemented yet.
+The following examples show the basic structure of `auth-status`, account/password `login`, QR code `login (--wait)`, and `logout` (`checkAuthStatus` in `login` is the login-state detection logic reused by each platform).
 
 ::: code-group
 
@@ -250,7 +261,7 @@ export default async (page, params, cwd, ctx) => {
 ```
 
 ```js [QR code login (--wait)]
-// manifest.json declares wait in parameters (default: "false")
+// manifest.json declares { "name": "wait", "type": "boolean" } in parameters; an omitted flag is "false" in the handler
 export default async (page, params, cwd, ctx) => {
   const status = await checkAuthStatus(page);
   if (status.loggedIn) return { loggedIn: true, account: status.account };
@@ -298,15 +309,17 @@ export default async (page, params, cwd, ctx) => {
 Follow these points when authoring authentication commands:
 
 - **Check credentials before writing an account/password `login`**: run `websculpt secret check <domain>` first to confirm the vault records are ready; if the vault is missing or records are incomplete, fill them in KeePassXC before testing.
-- **`auth-status` should not judge login by cookies**: prefer a lightweight user-info API or a protected page to verify the login state, avoiding false negatives from guest cookies.
-- **`logout` must not sign out shared primary accounts**: for platforms such as YouTube that share a session with a primary account, clear only this platform's site domain; do not sign out the shared primary account such as Google.
+- **`auth-status` should not judge login by cookies**: prefer a lightweight user-info API or a protected page to verify the login state, avoiding false negatives from guest cookies. A missing account metadata element (e.g. `meta[name="user-login"]`) is a page-structure or detection failure and must return an error, not `loggedIn: false`.
+- **`logout` must not sign out shared primary accounts**: for platforms such as YouTube that share a session with a primary account, clear only this platform's site domain; do not sign out the shared primary account such as Google. Return `loggedOut: true` only when the target platform can independently revoke its session; when a shared session cannot be split, do not provide `logout` or return an explicit unsupported error.
+- **Cleanup failures must not be reported as success**: when server-side logout has run but local Cookie or storage cleanup fails, `logout` must return an error; already performed server revocation and partial local cleanup are not transactionally rolled back.
 
-Complete four minimal acceptance checks before delivery:
+Complete the following minimal acceptance checks before delivery:
 
-1. When not logged in, `auth-status` returns `loggedIn: false` (without throwing).
+1. When not logged in, `auth-status` returns `loggedIn: false` (without throwing); detection failures return an error instead of `loggedIn: false`.
 2. Running `login` twice in a row succeeds both times, and the second run returns directly (without re-filling the form or waiting).
-3. No plaintext password appears in any output or log.
-4. After `logout`, only this platform's login state is invalidated; other logged-in platforms are unaffected.
+3. `login --wait` finishes and reclaims the tab on scan success, timeout, manual close, and the first `Ctrl+C`; the first `Ctrl+C` returns `reason: "aborted"` with exit code `130`.
+4. No plaintext password appears in any output or log.
+5. After `logout`, only this platform's login state is invalidated, the old session credential is rejected by the server, and other logged-in platforms and shared primary accounts are unaffected.
 
 ---
 
@@ -394,16 +407,18 @@ Adding, editing, and deleting credentials is done in the KeePassXC client; the C
 
 ### 6.2 Unified Error Codes
 
-The following errors are all authentication or environment state problems; handle them per the suggested action and retry (business commands blocked by the site or by a CAPTCHA still return `BLOCKED`):
+The following errors relate to authentication, environment, or CLI↔daemon connection state; handle them per the suggested action and retry (business commands blocked by the site or by a CAPTCHA still return `BLOCKED`):
 
 | Error code | Source | Trigger | Suggested action |
 | :--- | :--- | :--- | :--- |
 | `AUTH_REQUIRED` / `AUTH_EXPIRED` | Business capture commands | Detected not logged in or session expired | Call `<domain>/login` (without `--wait`) to renew |
-| `MANUAL_LOGIN_REQUIRED` | `<domain>/login` | QR code, SMS, slider, Magic Link encountered, or `--wait` did not complete | Show `loginUrl`, or run `websculpt <domain> login --wait` to wait for the scan |
+| `MANUAL_LOGIN_REQUIRED` | `<domain>/login` | QR code, SMS, slider, Magic Link, or `--wait` did not complete (`reason` is `timeout`, `aborted`, or `page_closed`) | Show `loginUrl`, or run `websculpt <domain> login --wait` to wait for the scan |
+| `COMMAND_CANCELLED` | daemon (protocol-level `cancel`) | The caller cooperatively cancels a run other than `login --wait` via `cancel`; the CLI itself sends a cancel only for `login --wait` | Retry as needed; a cancelled `login --wait` returns `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"` |
+| `CLIENT_DISCONNECTED` | daemon | The caller's connection closed and the command was forcibly terminated | Reconnect and retry; the daemon releases the session and same-domain lock after bounded cleanup |
 | `SECRETS_UNAVAILABLE` | Commands that need credentials | `secrets` not configured, `keepassxc-cli` missing, or `.kdbx` / `.keyx` unreadable or unable to unlock | Run `websculpt secret check` and fix the environment per the prompts |
 | `SECRET_NOT_FOUND` | Commands that need credentials | The vault unlocks normally, but the corresponding `domain` record is missing, a field is missing, or a duplicate title conflicts | Add the record or remove duplicates in KeePassXC |
 
-Extended command failure output example (`MANUAL_LOGIN_REQUIRED` and its extension fields belong to a follow-up change and are not implemented yet):
+Extended command failure output example (`reason` is present only when a manual wait did not complete):
 
 ```json
 {
@@ -412,7 +427,8 @@ Extended command failure output example (`MANUAL_LOGIN_REQUIRED` and its extensi
   "error": {
     "code": "MANUAL_LOGIN_REQUIRED",
     "message": "This platform requires a manual QR scan to log in",
-    "loginUrl": "https://www.xiaohongshu.com/"
+    "loginUrl": "https://www.xiaohongshu.com/",
+    "reason": "timeout"
   },
   "meta": {
     "duration": 1240,

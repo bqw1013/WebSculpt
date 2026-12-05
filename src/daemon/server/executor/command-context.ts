@@ -1,8 +1,11 @@
+import type { Page } from "playwright-core";
 import { createCommandError } from "../../../infra/command-error.js";
 import type { SecretRedactor } from "../../../infra/secrets/redaction.js";
 import { createSecretsService, type SecretsService } from "../../../infra/secrets/service.js";
 import { type DomainReadResult, type SecretFieldValues, secretNotFound } from "../../../infra/secrets/types.js";
 import type { SecretField, SecretsDeclaration } from "../../../types/index.js";
+import { type CdpSessionFactory, createClearDomainStorage } from "./domain-storage.js";
+import { createWaitUntil, type WaitUntilFn } from "./wait-until.js";
 
 /** Credential access granted to a single command execution. */
 export interface SecretsContext {
@@ -18,10 +21,15 @@ export interface SecretsContext {
 
 /**
  * Fourth browser handler argument. Always passed; `secrets` is present only
- * when the command declares credentials.
+ * when the command declares credentials, so the shared four-argument signature
+ * never grants secret access implicitly.
  */
 export interface CommandContext {
 	secrets?: SecretsContext;
+	/** Polls until the page reports the expected state or the wait terminates. */
+	waitUntil: WaitUntilFn;
+	/** Clears the given Cookie domains, localStorage for their origins, and the current page's sessionStorage. */
+	clearDomainStorage: (domains: string[]) => Promise<void>;
 }
 
 /** Inputs for {@link createCommandContext}. */
@@ -31,8 +39,12 @@ export interface CreateCommandContextOptions {
 	signal?: AbortSignal;
 	/** Execution-scoped redactor that receives every loaded secret value. */
 	redactor: SecretRedactor;
+	/** Page injected into the command for waits and storage clearing. */
+	page: Page;
 	/** Overrides config/backend creation; used by tests. */
 	createService?: () => Promise<SecretsService>;
+	/** Overrides the page-level CDP session; used by tests. */
+	createCdpSession?: CdpSessionFactory;
 }
 
 interface LoadedFields {
@@ -165,12 +177,18 @@ function createSecretsContext(options: CreateCommandContextOptions, declaration:
 /**
  * Creates the execution-scoped command context.
  *
- * Returns an empty object when the command declares no credentials, keeping
- * the uniform four-argument handler signature without granting secret access.
+ * `waitUntil` and `clearDomainStorage` are always available.
  */
 export function createCommandContext(options: CreateCommandContextOptions): CommandContext {
-	if (options.secrets === undefined) {
-		return {};
+	const context: CommandContext = {
+		waitUntil: createWaitUntil(options.page, options.signal),
+		clearDomainStorage: createClearDomainStorage({
+			page: options.page,
+			createCdpSession: options.createCdpSession,
+		}),
+	};
+	if (options.secrets !== undefined) {
+		context.secrets = createSecretsContext(options, options.secrets);
 	}
-	return { secrets: createSecretsContext(options, options.secrets) };
+	return context;
 }

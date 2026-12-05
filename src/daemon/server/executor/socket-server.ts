@@ -1,7 +1,14 @@
 import { createServer, type Server, type Socket } from "node:net";
-import { type SocketRequest, type SocketResponse, splitLines } from "../../shared/protocol.js";
+import { normalizeCommandError } from "../../../infra/command-error.js";
+import {
+	parseCancelRequestParams,
+	type SocketRequest,
+	type SocketResponse,
+	splitLines,
+} from "../../shared/protocol.js";
 import { DAEMON_LIMITS } from "../config/limits.js";
 import { getOpenPageCount, isBrowserConnected, isBrowserLazy } from "./browser-manager.js";
+import { createExecutionCancellation, type ExecutionCancellation } from "./execution-cancellation.js";
 import {
 	createDrainState,
 	getActiveSessions,
@@ -59,45 +66,19 @@ async function handleHealthRequest(requestId: number, options: SocketServerOptio
 	};
 }
 
-async function handleRequest(
-	req: SocketRequest,
-	options: SocketServerOptions,
-	runOptions: RunRequestHandlerOptions,
-	drainState: ReturnType<typeof createDrainState>,
-	signal: AbortSignal,
-): Promise<SocketResponse> {
-	options.onActivity?.();
-
-	const requestId = typeof req.id === "number" ? req.id : -1;
-
-	switch (req.method) {
-		case "run":
-			return handleRunRequest(req, runOptions, drainState, requestId, signal);
-
-		case "health":
-			return handleHealthRequest(requestId, options);
-
-		case "stop":
-			// Schedule shutdown after returning the response so the client receives it.
-			setImmediate(() => {
-				options.onStop?.();
-			});
-			return { id: requestId, result: { shuttingDown: true } };
-
-		default:
-			return {
-				id: requestId,
-				error: { message: `Unknown method: ${req.method}`, code: "UNKNOWN_METHOD" },
-			};
-	}
+function requestIdOf(req: SocketRequest): number {
+	return typeof req.id === "number" ? req.id : -1;
 }
 
 /**
  * Creates a net.Server that listens on the given local socket path
  * and communicates via newline-delimited JSON (NDJSON).
  *
- * Owns connection framing, request IDs, abort control, and the health/stop
- * handlers. Run requests are delegated to the run-request handler.
+ * Owns connection framing, request IDs, per-connection cancellation, and the
+ * health/stop handlers. Run requests are indexed by request ID so a `cancel`
+ * can target exactly one run on the same connection; socket close escalates
+ * every active run through the disconnect channel. Health and stop requests
+ * never enter that index.
  */
 export function createSocketServer(socketPath: string, options: SocketServerOptions = {}): Server {
 	startupTime = Date.now();
@@ -109,29 +90,96 @@ export function createSocketServer(socketPath: string, options: SocketServerOpti
 
 	const server = createServer((socket: Socket) => {
 		let buffer = "";
-		const activeRequests = new Set<AbortController>();
+		const connectionAbort = new AbortController();
+		const activeRuns = new Map<number, ExecutionCancellation>();
 
-		const dispatchRequest = (req: SocketRequest): void => {
-			const controller = new AbortController();
-			activeRequests.add(controller);
-			handleRequest(req, options, runOptions, drainState, controller.signal)
-				.then((response) => {
-					if (!socket.destroyed) {
-						socket.write(`${JSON.stringify(response)}\n`);
-					}
-				})
+		const writeResponse = (response: SocketResponse): void => {
+			if (!socket.destroyed) {
+				socket.write(`${JSON.stringify(response)}\n`);
+			}
+		};
+
+		const dispatchRun = (req: SocketRequest): void => {
+			const requestId = req.id;
+			if (activeRuns.has(requestId)) {
+				writeResponse({
+					id: requestId,
+					error: { code: "DUPLICATE_REQUEST_ID", message: `Run request ${requestId} is already active` },
+				});
+				return;
+			}
+			const cancellation = createExecutionCancellation({ onDisconnect: connectionAbort.signal });
+			activeRuns.set(requestId, cancellation);
+			handleRunRequest(req, runOptions, drainState, requestId, cancellation)
+				.then(writeResponse)
 				.catch((err: Error) => {
-					if (!socket.destroyed) {
-						const response: SocketResponse = {
-							id: req.id,
-							error: { message: err.message, code: "INTERNAL_ERROR" },
-						};
-						socket.write(`${JSON.stringify(response)}\n`);
-					}
+					writeResponse({ id: requestId, error: { message: err.message, code: "INTERNAL_ERROR" } });
 				})
 				.finally(() => {
-					activeRequests.delete(controller);
+					activeRuns.delete(requestId);
+					cancellation.dispose();
 				});
+		};
+
+		const dispatchCancel = (req: SocketRequest): void => {
+			let target: number;
+			try {
+				target = parseCancelRequestParams(req.params);
+			} catch (error) {
+				writeResponse({ id: requestIdOf(req), error: normalizeCommandError(error) });
+				return;
+			}
+			const cancellation = activeRuns.get(target);
+			if (cancellation) {
+				cancellation.cancel("cooperative");
+			}
+			writeResponse({ id: requestIdOf(req), result: { cancelled: cancellation !== undefined } });
+		};
+
+		const dispatchRequest = (req: SocketRequest): void => {
+			options.onActivity?.();
+
+			switch (req.method) {
+				case "run":
+					if (typeof req.id !== "number") {
+						writeResponse({
+							id: -1,
+							error: { code: "INVALID_REQUEST_ID", message: "Run requests require a numeric id" },
+						});
+						return;
+					}
+					dispatchRun(req);
+					return;
+
+				case "cancel":
+					dispatchCancel(req);
+					return;
+
+				case "health":
+					handleHealthRequest(requestIdOf(req), options)
+						.then(writeResponse)
+						.catch((error: Error) => {
+							writeResponse({
+								id: requestIdOf(req),
+								error: { message: error.message, code: "INTERNAL_ERROR" },
+							});
+						});
+					return;
+
+				case "stop":
+					// Schedule shutdown after returning the response so the client receives it.
+					setImmediate(() => {
+						options.onStop?.();
+					});
+					writeResponse({ id: requestIdOf(req), result: { shuttingDown: true } });
+					return;
+
+				default:
+					writeResponse({
+						id: requestIdOf(req),
+						error: { message: `Unknown method: ${req.method}`, code: "UNKNOWN_METHOD" },
+					});
+			}
 		};
 
 		socket.setEncoding("utf-8");
@@ -148,11 +196,7 @@ export function createSocketServer(socketPath: string, options: SocketServerOpti
 				try {
 					req = JSON.parse(line) as SocketRequest;
 				} catch {
-					const response: SocketResponse = {
-						id: -1,
-						error: { message: "Invalid JSON", code: "PARSE_ERROR" },
-					};
-					socket.write(`${JSON.stringify(response)}\n`);
+					writeResponse({ id: -1, error: { message: "Invalid JSON", code: "PARSE_ERROR" } });
 					continue;
 				}
 
@@ -175,10 +219,9 @@ export function createSocketServer(socketPath: string, options: SocketServerOpti
 		});
 
 		socket.on("close", () => {
-			for (const controller of activeRequests) {
-				controller.abort();
-			}
-			activeRequests.clear();
+			// A closed connection can no longer cancel or receive results; every
+			// active run is escalated through its disconnect channel.
+			connectionAbort.abort();
 		});
 
 		socket.on("error", (err) => {

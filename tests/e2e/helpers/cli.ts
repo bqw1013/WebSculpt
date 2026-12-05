@@ -15,9 +15,9 @@ export interface CliRunOptions {
 }
 
 const helperDir = fileURLToPath(new URL(".", import.meta.url));
-const repoRoot = resolve(helperDir, "..", "..", "..");
-const tsxCliPath = join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
-const sourceCliEntry = join(repoRoot, "src", "cli", "index.ts");
+export const repoRoot = resolve(helperDir, "..", "..", "..");
+export const tsxCliPath = join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
+export const sourceCliEntry = join(repoRoot, "src", "cli", "index.ts");
 
 function createHomeEnv(homeDir: string): NodeJS.ProcessEnv {
 	const parsedPath = parse(homeDir);

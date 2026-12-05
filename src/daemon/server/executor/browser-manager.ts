@@ -166,11 +166,20 @@ export async function closeBrowser(): Promise<void> {
 	}
 }
 
+/** Options controlling stale-connection retry behavior. */
+export interface WithBrowserOptions {
+	/** Returns false to suppress the one stale-connection retry. */
+	shouldRetry?: () => boolean;
+}
+
 /**
  * Executes a function with an active browser, reconnecting once if
  * the cached connection turns out to be stale (e.g. Chrome was restarted).
  */
-export async function withBrowser<T>(fn: (browser: Browser) => Promise<T>): Promise<T> {
+export async function withBrowser<T>(
+	fn: (browser: Browser) => Promise<T>,
+	options: WithBrowserOptions = {},
+): Promise<T> {
 	let browser: Browser;
 	try {
 		browser = await getBrowser();
@@ -204,6 +213,10 @@ export async function withBrowser<T>(fn: (browser: Browser) => Promise<T>): Prom
 			// which can re-trigger browser authorization dialogs. Only reconnect
 			// when the browser connection itself is actually gone.
 			if (cachedBrowser?.isConnected()) {
+				throw err;
+			}
+
+			if (options.shouldRetry && !options.shouldRetry()) {
 				throw err;
 			}
 

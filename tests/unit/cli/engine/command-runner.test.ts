@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runCommand } from "../../../../src/cli/engine/execution/dispatcher.js";
+import { installWaitCancellation, runCommand } from "../../../../src/cli/engine/execution/dispatcher.js";
 
 vi.mock("../../../../src/daemon/client/index.js", () => ({
 	ensureDaemonClient: vi.fn(),
@@ -120,5 +120,63 @@ describe("runCommand browser timeout classification", () => {
 		await expect(runCommand(mockManifest("browser") as never, "/tmp/cmd.js", {})).rejects.toSatisfy(
 			(err: Error & { code?: string }) => err.code === "AUTH_REQUIRED" && err.message === "Please log in to Zhihu",
 		);
+	});
+});
+
+describe("runCommand wait cancellation", () => {
+	const loginManifest = (withWait: boolean) => ({
+		...mockManifest("browser"),
+		action: "login",
+		parameters: withWait ? [{ name: "wait", type: "boolean" }] : [],
+	});
+
+	it("passes a cancellation signal for login --wait", async () => {
+		const mockRun = vi.fn().mockResolvedValue("ok");
+		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
+
+		await runCommand(loginManifest(true) as never, "/tmp/cmd.js", { wait: "true" });
+
+		expect(mockRun).toHaveBeenCalledWith(expect.objectContaining({ params: { wait: "true" } }), {
+			signal: expect.any(AbortSignal),
+		});
+	});
+
+	it("does not pass a cancellation signal when --wait is not enabled", async () => {
+		const mockRun = vi.fn().mockResolvedValue("ok");
+		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
+
+		await runCommand(loginManifest(true) as never, "/tmp/cmd.js", { wait: "false" });
+
+		expect(mockRun).toHaveBeenCalledWith(expect.objectContaining({ params: { wait: "false" } }));
+	});
+
+	it('injects "false" for an omitted boolean parameter without a default', async () => {
+		const mockRun = vi.fn().mockResolvedValue("ok");
+		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
+
+		await runCommand(loginManifest(true) as never, "/tmp/cmd.js", {});
+
+		expect(mockRun).toHaveBeenCalledWith(expect.objectContaining({ params: { wait: "false" } }));
+	});
+
+	it("does not pass a cancellation signal for non-login commands", async () => {
+		const mockRun = vi.fn().mockResolvedValue("ok");
+		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
+
+		await runCommand(mockManifest("browser") as never, "/tmp/cmd.js", {});
+
+		expect(mockRun).toHaveBeenCalledWith(expect.any(Object));
+	});
+
+	it("aborts on the first SIGINT and removes its listener when disposed", () => {
+		const before = process.listenerCount("SIGINT");
+		const wait = installWaitCancellation();
+		expect(process.listenerCount("SIGINT")).toBe(before + 1);
+
+		process.emit("SIGINT");
+		expect(wait.signal.aborted).toBe(true);
+
+		wait.dispose();
+		expect(process.listenerCount("SIGINT")).toBe(before);
 	});
 });

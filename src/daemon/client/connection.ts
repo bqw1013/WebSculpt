@@ -11,8 +11,16 @@ export interface DaemonClient {
 	/**
 	 * Sends a run request carrying the command module path and its non-sensitive
 	 * execution metadata to the daemon.
+	 *
+	 * Aborting `options.signal` requests a cooperative cancel on the same
+	 * connection. An explicitly cancelled run is never retried.
 	 */
-	run(request: BrowserCommandRequest): Promise<unknown>;
+	run(request: BrowserCommandRequest, options?: RunOptions): Promise<unknown>;
+}
+
+/** Optional cancellation for {@link DaemonClient.run}. */
+export interface RunOptions {
+	signal?: AbortSignal;
 }
 
 /**
@@ -25,9 +33,9 @@ export function createClient(
 ): DaemonClient {
 	const { socketPath, pid: recordedPid } = state;
 	return {
-		async run(request: BrowserCommandRequest): Promise<unknown> {
+		async run(request: BrowserCommandRequest, options: RunOptions = {}): Promise<unknown> {
 			try {
-				const result = await sendRequest(socketPath, "run", request);
+				const result = await sendRequest(socketPath, "run", request, { signal: options.signal });
 				// The daemon wraps successful results as { success: true, data: ... }
 				if (result && typeof result === "object" && "success" in result) {
 					return (result as { success: boolean; data: unknown }).data;
@@ -37,6 +45,9 @@ export function createClient(
 				const message = (err as Error).message ?? "";
 				const code = (err as Error & { code?: string }).code;
 
+				if (options.signal?.aborted) {
+					throw err;
+				}
 				// Detect unreachable daemon (connection refused, stale pipe, etc.)
 				const unreachable =
 					code === "DAEMON_UNREACHABLE" ||
@@ -66,7 +77,7 @@ export function createClient(
 
 					// Retry once with a fresh daemon
 					const freshClient = await ensureClient();
-					return await freshClient.run(request);
+					return await freshClient.run(request, options);
 				}
 
 				throw err;

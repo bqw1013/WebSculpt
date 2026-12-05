@@ -15,12 +15,13 @@ export interface BrowserExecutionPolicy {
 /**
  * Resolves how a browser command uses pages and concurrency.
  *
- * Authentication commands must never leak their page into the reusable pool
- * and must not run concurrently for the same domain.
+ * Authentication writes must never leak their page into the reusable pool and
+ * must not run concurrently for the same domain. `login` and `logout` share
+ * one key so they serialize against each other.
  */
 export function resolveBrowserExecutionPolicy(command: BrowserCommandIdentity): BrowserExecutionPolicy {
-	if (command.action === "login") {
-		return { pageDisposition: "close", serializationKey: `login:${command.domain}` };
+	if (command.action === "login" || command.action === "logout") {
+		return { pageDisposition: "close", serializationKey: `auth-write:${command.domain}` };
 	}
 	return { pageDisposition: "pool" };
 }

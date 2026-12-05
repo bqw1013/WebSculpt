@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createExecutionCancellation } from "../../../../src/daemon/server/executor/execution-cancellation.js";
 import type * as ExecutorModule from "../../../../src/daemon/server/executor/executor.js";
 import type { BrowserCommandRequest } from "../../../../src/daemon/shared/protocol.js";
 import type { SecretsService } from "../../../../src/infra/secrets/service.js";
@@ -14,7 +15,12 @@ vi.mock("../../../../src/daemon/server/executor/browser-manager.js", () => ({
 	releasePage: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("../../../../src/daemon/server/observability/logger.js", () => ({
+	logEvent: vi.fn(),
+}));
+
 import { acquirePage, releasePage, withBrowser } from "../../../../src/daemon/server/executor/browser-manager.js";
+import { logEvent } from "../../../../src/daemon/server/observability/logger.js";
 
 function unused(): Promise<never> {
 	return Promise.reject(new Error("not used"));
@@ -62,6 +68,9 @@ describe("executeCommand lifecycle", () => {
 		tempDir = mkdtempSync(join(tmpdir(), "ws-test-"));
 
 		mockPage = {
+			isClosed: vi.fn().mockReturnValue(false),
+			on: vi.fn(),
+			off: vi.fn(),
 			close: vi.fn().mockImplementation(() => {
 				if (rejectEvaluate) {
 					const err = new Error("TargetClosedError");
@@ -103,14 +112,15 @@ describe("executeCommand lifecycle", () => {
 	it("closes the page when the client disconnects", async () => {
 		const hangingPath = join(tempDir, "disconnect.js");
 		writeFileSync(hangingPath, "export default async (page) => await page.evaluate(() => {});", "utf-8");
-		const controller = new AbortController();
+		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(browserRequest(hangingPath), controller.signal);
+		const execution = executeCommand(browserRequest(hangingPath), cancellation);
 		await vi.waitFor(() => expect(mockPage.evaluate).toHaveBeenCalled());
-		controller.abort();
+		cancellation.cancel("disconnect");
 
 		await expect(execution).rejects.toMatchObject({ code: "CLIENT_DISCONNECTED" });
 		expect(mockPage.close).toHaveBeenCalled();
+		expect(releasePage).not.toHaveBeenCalled();
 	});
 
 	it("enforces the timeout when the handler never settles", { timeout: 5000 }, async () => {
@@ -119,19 +129,21 @@ describe("executeCommand lifecycle", () => {
 
 		await expect(executeCommand(browserRequest(neverPath))).rejects.toMatchObject({ code: "COMMAND_TIMEOUT" });
 		expect(mockPage.close).toHaveBeenCalled();
+		expect(releasePage).not.toHaveBeenCalled();
 	});
 
 	it("rejects on client disconnect when the handler never settles", async () => {
 		const neverPath = join(tempDir, "never-disconnect.js");
 		writeFileSync(neverPath, "export default async () => await new Promise(() => {});", "utf-8");
-		const controller = new AbortController();
+		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(browserRequest(neverPath), controller.signal);
+		const execution = executeCommand(browserRequest(neverPath), cancellation);
 		await new Promise((resolve) => setTimeout(resolve, 10));
-		controller.abort();
+		cancellation.cancel("disconnect");
 
 		await expect(execution).rejects.toMatchObject({ code: "CLIENT_DISCONNECTED" });
 		expect(mockPage.close).toHaveBeenCalled();
+		expect(releasePage).not.toHaveBeenCalled();
 	});
 
 	it("passes cwd as the third argument to the command handler", async () => {
@@ -173,6 +185,133 @@ describe("executeCommand lifecycle", () => {
 		expect(releasePage).not.toHaveBeenCalled();
 	});
 
+	it("reports a cleanup error when an authentication page cannot close", async () => {
+		const loginPath = join(tempDir, "login-close-fail.js");
+		writeFileSync(loginPath, "export default async () => 'ok';", "utf-8");
+		vi.mocked(mockPage.close).mockRejectedValueOnce(new Error("close failed"));
+
+		await expect(executeCommand(browserRequest(loginPath, { action: "login" }))).rejects.toMatchObject({
+			code: "COMMAND_EXECUTION_ERROR",
+		});
+	});
+
+	it("logs a cleanup diagnostic when a successful page cannot close", async () => {
+		const loginPath = join(tempDir, "login-close-log.js");
+		writeFileSync(loginPath, "export default async () => 'ok';", "utf-8");
+		vi.mocked(mockPage.close).mockRejectedValueOnce(new Error("close failed"));
+
+		await expect(executeCommand(browserRequest(loginPath, { action: "login" }))).rejects.toMatchObject({
+			code: "COMMAND_EXECUTION_ERROR",
+		});
+		expect(logEvent).toHaveBeenCalledWith("ERROR", "command_cleanup_failed", { message: "close failed" });
+	});
+
+	it("preserves a handler error when cleanup also fails", async () => {
+		const loginPath = join(tempDir, "login-fail-close-fail.js");
+		writeFileSync(loginPath, "export default async () => { throw new Error('login failed'); };", "utf-8");
+		vi.mocked(mockPage.close).mockRejectedValueOnce(new Error("close failed"));
+
+		await expect(executeCommand(browserRequest(loginPath, { action: "login" }))).rejects.toThrow("login failed");
+	});
+
+	it("bounds a hanging authentication page close", { timeout: 5000 }, async () => {
+		const loginPath = join(tempDir, "login-close-hang.js");
+		writeFileSync(loginPath, "export default async () => 'ok';", "utf-8");
+		vi.mocked(mockPage.close).mockReturnValue(new Promise(() => {}));
+
+		const startedAt = Date.now();
+		await expect(
+			executeCommand(browserRequest(loginPath, { action: "login" }), undefined, { closeTimeoutMs: 50 }),
+		).rejects.toMatchObject({ code: "COMMAND_EXECUTION_ERROR" });
+		expect(Date.now() - startedAt).toBeLessThan(2000);
+	});
+
+	it("closes a page acquired after cancellation", { timeout: 5000 }, async () => {
+		const quickPath = join(tempDir, "late-page.js");
+		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
+		let resolvePage: ((page: Page) => void) | undefined;
+		vi.mocked(acquirePage).mockReturnValue(
+			new Promise<Page>((resolve) => {
+				resolvePage = resolve;
+			}),
+		);
+		const latePage = {
+			isClosed: vi.fn().mockReturnValue(false),
+			close: vi.fn().mockResolvedValue(undefined),
+		} as unknown as Page;
+		const cancellation = createExecutionCancellation();
+
+		const execution = executeCommand(browserRequest(quickPath), cancellation);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		cancellation.cancel("cooperative");
+
+		await expect(execution).rejects.toMatchObject({ code: "COMMAND_CANCELLED" });
+		resolvePage?.(latePage);
+		await vi.waitFor(() => expect(latePage.close).toHaveBeenCalled());
+	});
+
+	it("logs a failure when a page acquired after cancellation cannot close", { timeout: 5000 }, async () => {
+		const quickPath = join(tempDir, "late-page-close-fail.js");
+		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
+		let resolvePage: ((page: Page) => void) | undefined;
+		vi.mocked(acquirePage).mockReturnValue(
+			new Promise<Page>((resolve) => {
+				resolvePage = resolve;
+			}),
+		);
+		const latePage = {
+			isClosed: vi.fn().mockReturnValue(false),
+			close: vi.fn().mockRejectedValue(new Error("late close failed")),
+		} as unknown as Page;
+		const cancellation = createExecutionCancellation();
+
+		const execution = executeCommand(browserRequest(quickPath), cancellation);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		cancellation.cancel("cooperative");
+
+		await expect(execution).rejects.toMatchObject({ code: "COMMAND_CANCELLED" });
+		resolvePage?.(latePage);
+		await vi.waitFor(() =>
+			expect(logEvent).toHaveBeenCalledWith("ERROR", "command_cleanup_failed", { message: "late close failed" }),
+		);
+	});
+
+	it("returns manual login aborted for a cancelled login --wait", async () => {
+		const waitPath = join(tempDir, "login-wait-cancel.js");
+		writeFileSync(waitPath, "export default async () => await new Promise(() => {});", "utf-8");
+		const cancellation = createExecutionCancellation();
+
+		const execution = executeCommand(
+			browserRequest(waitPath, { action: "login", params: { wait: "true" } }),
+			cancellation,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		cancellation.cancel("cooperative");
+
+		await expect(execution).rejects.toMatchObject({ code: "MANUAL_LOGIN_REQUIRED", reason: "aborted" });
+	});
+
+	it("times out while the page acquisition never resolves", { timeout: 5000 }, async () => {
+		const quickPath = join(tempDir, "acquire-timeout.js");
+		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
+		vi.mocked(acquirePage).mockReturnValue(new Promise(() => {}));
+
+		await expect(executeCommand(browserRequest(quickPath))).rejects.toMatchObject({ code: "COMMAND_TIMEOUT" });
+	});
+
+	it("suppresses the stale-connection retry after the deadline", { timeout: 5000 }, async () => {
+		const quickPath = join(tempDir, "deadline-retry.js");
+		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
+		let shouldRetry: (() => boolean) | undefined;
+		vi.mocked(withBrowser).mockImplementation((_fn, options) => {
+			shouldRetry = options?.shouldRetry;
+			return new Promise(() => {});
+		});
+
+		await expect(executeCommand(browserRequest(quickPath))).rejects.toMatchObject({ code: "COMMAND_TIMEOUT" });
+		expect(shouldRetry?.()).toBe(false);
+	});
+
 	it("resolves file I/O relative to cwd using path.resolve", async () => {
 		const outputDir = mkdtempSync(join(tmpdir(), "ws-cwd-"));
 		const outputFile = "result.txt";
@@ -209,6 +348,9 @@ describe("executeCommand credential context", () => {
 		tempDir = mkdtempSync(join(tmpdir(), "ws-secrets-"));
 
 		mockPage = {
+			isClosed: vi.fn().mockReturnValue(false),
+			on: vi.fn(),
+			off: vi.fn(),
 			close: vi.fn().mockResolvedValue(undefined),
 			evaluate: vi.fn(),
 		} as unknown as Page;

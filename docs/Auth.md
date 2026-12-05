@@ -1,7 +1,7 @@
 # WebSculpt 认证与凭据设计
 
 ::: info 实现状态
-`secret list/check`、`secrets` 声明、daemon 端 `ctx.secrets.get()`、账密自动登录与输出脱敏已实现。扫码/短信等人工登录（`--wait`、`ctx.waitUntil()`）、`ctx.clearDomainStorage()` 与 `logout` 仍属后续变更，本文对应章节会明确标注。
+`secret list/check`、`secrets` 声明、daemon 端 `ctx.secrets.get()`、账密自动登录、人工登录（`--wait`、`ctx.waitUntil()`）、`ctx.clearDomainStorage()`、`logout`、会话生命周期、`Ctrl+C` 取消与输出脱敏均已实现。已在 Windows 11 + Chrome 158 上完成真实浏览器受控验证；macOS、Linux 与其他浏览器版本未验证。实现细节与验证记录见 [`Auth-Design.md`](./Auth-Design.md)。
 :::
 
 > 本文档面向 WebSculpt 用户与 AI Agent，说明多平台登录态管理的设计边界、日常使用方式、环境准备、认证命令接口与编写规范，以及 CLI 错误码契约。实现者另见 [`Auth-Design.md`](./Auth-Design.md) 中已拍板的运行时决策与关键场景规则。
@@ -12,7 +12,7 @@
 
 WebSculpt 复用已打开浏览器的登录态，但长期使用中登录态会过期、换机需重登；若把账密写进脚本或命令行，又会将明文暴露给日志和 AI 上下文。
 
-本设计以 **统一认证命令 + 外部密码库隔离** 解决这两个问题：可自动登录的平台静默续期，扫码、短信等需人工验证的平台支持前台补登，明文密码全程留在本地运行时内部。
+本设计以 **统一认证命令 + 外部密码库隔离** 解决这两个问题：可自动登录的平台静默续期，扫码、短信等需人工验证的平台支持交互等待，明文密码全程留在本地运行时内部。
 
 ![WebSculpt 认证与凭据隔离边界](assets/auth-boundary-zh.svg)
 
@@ -63,18 +63,17 @@ WebSculpt 复用已打开浏览器的登录态，但长期使用中登录态会�
 | **SSO 一键登录** | Medium、Product Hunt | 复用浏览器中已登录的 Google / GitHub 主账号一键完成 | 否 |
 | **账密（+ 可选 2FA）** | GitHub、Reddit | 读取当前 `domain` 的凭据与动态验证码自动提交，并校验登录态 | 是 |
 | **邮箱 Magic Link** | Substack | 优先改走该平台 SSO；无 SSO 时交由人工登录 | 否 |
-| **扫码 / 短信 / 强风控** | 知乎、小红书、抖音、B站、微博 | 默认立即返回需人工登录；可配合 `--wait` 进入前台等待 | 否 |
+| **扫码 / 短信 / 强风控** | 知乎、小红书、抖音、B站、微博 | 默认立即返回需人工登录；可配合 `--wait` 等待人工验证 | 否 |
 | **免登录** | arXiv、Hacker News（只读） | 无需提供 `login` 与 `logout` 命令 | 否 |
 
-### 2.3 扫码与前台补登（`--wait`）
+### 2.3 扫码与交互等待（`--wait`）
 
-> 本节描述人工登录能力，属于后续变更，当前版本尚未实现。
+对扫码、短信验证码或滑块风控类平台，`login` 命令支持布尔参数 `--wait`，区分立即返回与等待人工验证：
 
-对扫码、短信验证码或滑块风控类平台，`login` 命令支持可选参数 `--wait`，区分后台自动调用与前台人工补登：
-
-- **默认立即返回**（`websculpt xiaohongshu login`）：面向后台自动调用。打开登录页确认需人工介入后，立即关闭页签并返回需人工登录错误。
-- **前台等待模式**（`websculpt xiaohongshu login --wait`）：面向交互式补登。命令保持运行并轮询登录状态，扫码或验证完成后自动关闭页签并返回 `loggedIn: true`。
-- **异常退出回收**：前台等待期间若超时、按下 `Ctrl+C` 或手动关闭浏览器页签，运行时立即中止等待、回收页签，并返回需人工登录错误。
+- **默认立即返回**（`websculpt xiaohongshu login`）：打开登录页确认需人工介入后，立即关闭页签并返回需人工登录错误。
+- **等待模式**（`websculpt xiaohongshu login --wait`）：打开登录页并保持等待，在页面中完成扫码或验证后，命令自动结束并回收页签，返回 `loggedIn: true`。
+- **异常退出回收**：等待期间若超时或手动关闭浏览器页签，运行时立即中止等待、回收页签，并返回 `MANUAL_LOGIN_REQUIRED`（`reason` 为 `"timeout"` / `"page_closed"`）。
+- **取消（`Ctrl+C`）**：第一次 `Ctrl+C` 发起协作取消，命令返回 `reason: "aborted"`，CLI 退出码为 `130`；第二次 `Ctrl+C` 立即强制退出，daemon 在断连后继续完成有界页签清理。
 
 ### 2.4 日常使用流程
 
@@ -84,7 +83,7 @@ WebSculpt 复用已打开浏览器的登录态，但长期使用中登录态会�
 2. 执行对应平台的 `websculpt <domain> login`：
    - 账密或 SSO 平台静默完成登录并返回成功。
    - 扫码或风控平台返回 `MANUAL_LOGIN_REQUIRED` 与登录页地址。
-3. 若返回 `MANUAL_LOGIN_REQUIRED`，执行 `websculpt <domain> login --wait` 拉起登录页，待扫码或验证完成后自动结束。
+3. 若返回 `MANUAL_LOGIN_REQUIRED`，启动 `websculpt <domain> login --wait`，在打开的页面中完成扫码或验证，等待命令自动结束。
 4. 登录恢复后，重新运行原业务命令。
 
 ---
@@ -188,6 +187,18 @@ backend: keepassxc (ready)
 | **`optional`** | 未填不算缺失 | 读不到返回 `undefined` |
 | **未声明** | 不检查 | 无权读取（未写 `secrets` 时不注入 `ctx.secrets`） |
 
+需要无值开关的命令（如人工登录的 `wait`）在 `parameters` 中显式声明 `type`：
+
+```jsonc
+"parameters": [
+  { "name": "wait", "type": "boolean", "description": "Wait for manual verification" }
+]
+```
+
+- `type` 仅接受 `"string"` 或 `"boolean"`；省略时保持原有的值参数行为（`--name <value>`）。
+- boolean 参数省略时，handler 收到的值为 `"false"`（即使未声明 default）；声明 default 时必须是 JSON boolean。
+- 既有未声明 `type` 的参数无需迁移；已有 boolean default 但未声明 `type` 的参数仍按值参数处理。已声明 `type: "integer"` 等其他值的参数需改为 `"string"`，否则校验返回 `INVALID_PARAM_TYPE`。
+
 ### 4.2 运行时工具接口（`ctx`）
 
 浏览器命令通过可选第 4 参数 `ctx` 使用运行时提供的认证工具，兼容既有三参数脚本：
@@ -209,12 +220,14 @@ export default async (page, params, cwd, ctx) => {
 | 方法 | 适用场景 | 运行时保障 |
 | :--- | :--- | :--- |
 | `ctx.secrets.get(field)` | 账密自动登录 | 首次调用时才解锁密码库；输出与异常中的 `password` / `totp` 自动脱敏为 `***`（保留 `username`） |
-| `ctx.waitUntil(check, options?)` | 扫码等交互式等待（后续变更） | 统一监听超时、`Ctrl+C` 与手动关页，任意退出路径下自动关闭页签 |
-| `ctx.clearDomainStorage(domains)` | `logout` 清理本地会话（后续变更） | 仅清理传入站点域名，不影响其他平台及共享主账号 |
+| `ctx.waitUntil(check, options?)` | 扫码等交互式等待 | 立即首检、检测不重叠；统一监听超时、协作取消与手动关页。等待本身不关闭页面，`login` 页签由执行器在任意退出路径关闭 |
+| `ctx.clearDomainStorage(domains)` | `logout` 清理本地会话 | Cookie domain 精确匹配；仅清理可定位 origin 的 localStorage 与当前注入页的 sessionStorage，不影响其他平台及共享主账号 |
+
+`ctx.waitUntil()` 默认超时 120 秒、间隔 1 秒；`timeoutMs` 与 `intervalMs` 必须为有限正数。检测抛出的异常按原错误传播，不会被当成未登录、超时或关页。`ctx.clearDomainStorage()` 按 Cookie domain 精确清理（大小写不敏感，`github.com` 与 `.github.com` 是两个独立目标），localStorage 清理标准 HTTPS origin（`https://<hostname>`）与当前页 origin，sessionStorage 只在同一个页面任务中确认 hostname 精确匹配后清理；不承诺清除其他页签、所有子域、IndexedDB 或 Service Worker。无效输入会在修改任何存储前报错。
 
 ### 4.3 典型命令示例
 
-以下示例展示了 `auth-status`、账密 `login`、扫码 `login (--wait)` 与 `logout` 的基本结构（`login` 中的 `checkAuthStatus` 为各平台复用的登录态检测逻辑）。其中 `--wait` 与 `logout` 示例属于后续变更，当前版本尚未实现。
+以下示例展示了 `auth-status`、账密 `login`、扫码 `login (--wait)` 与 `logout` 的基本结构（`login` 中的 `checkAuthStatus` 为各平台复用的登录态检测逻辑）。
 
 ::: code-group
 
@@ -248,7 +261,7 @@ export default async (page, params, cwd, ctx) => {
 ```
 
 ```js [扫码 login (--wait)]
-// manifest.json 在 parameters 中声明 wait（default: "false"）
+// manifest.json 在 parameters 中声明 { "name": "wait", "type": "boolean" }；省略时进入 handler 的值为 "false"
 export default async (page, params, cwd, ctx) => {
   const status = await checkAuthStatus(page);
   if (status.loggedIn) return { loggedIn: true, account: status.account };
@@ -296,15 +309,17 @@ export default async (page, params, cwd, ctx) => {
 编写认证命令时需遵循以下要点：
 
 - **写账密 `login` 前先查凭据**：先运行 `websculpt secret check <domain>` 确认密码库记录就绪，缺库或漏录时先在 KeePassXC 中补齐再实测。
-- **`auth-status` 不靠 Cookie 判登**：优先通过站点轻量用户信息接口或受保护页面校验登录态，避免游客 Cookie 导致误判。
-- **`logout` 不退出共享主账号**：对 YouTube 等与主账号共享会话的平台，仅清理本平台站点域名，不登出 Google 等共享主账号。
+- **`auth-status` 不靠 Cookie 判登**：优先通过站点轻量用户信息接口或受保护页面校验登录态，避免游客 Cookie 导致误判。账号元信息元素（如 `meta[name="user-login"]`）缺失属于页面结构或检测异常，应报错，不能返回 `loggedIn: false`。
+- **`logout` 不退出共享主账号**：对 YouTube 等与主账号共享会话的平台，仅清理本平台站点域名，不登出 Google 等共享主账号。只有目标平台可以独立撤销会话时才返回 `loggedOut: true`；无法拆分共享会话时不提供 `logout` 或返回明确的不支持错误。
+- **清理失败不返回虚假成功**：服务端注销已执行但本地 Cookie 或存储清理失败时，`logout` 必须返回错误；已发生的服务端注销和部分本地清理不做事务回滚。
 
-交付前完成四项最小验收：
+交付前完成以下最小验收：
 
-1. 未登录时，`auth-status` 返回 `loggedIn: false`（不抛错）。
+1. 未登录时，`auth-status` 返回 `loggedIn: false`（不抛错）；检测异常时返回错误而不是 `loggedIn: false`。
 2. 连续执行两次 `login` 均成功，且第二次直接返回（不重复填表或等待）。
-3. 全程输出与日志中无明文密码。
-4. 执行 `logout` 后仅本平台登录态失效，其他已登录平台不受影响。
+3. `login --wait` 在扫码成功、超时、手动关页和第一次 `Ctrl+C` 时均结束并回收页签；第一次 `Ctrl+C` 返回 `reason: "aborted"` 且退出码为 `130`。
+4. 全程输出与日志中无明文密码。
+5. 执行 `logout` 后仅本平台登录态失效，旧会话凭据被服务端拒绝，其他已登录平台与共享主账号不受影响。
 
 ---
 
@@ -392,16 +407,18 @@ export default async (page, params, cwd, ctx) => {
 
 ### 6.2 统一错误码
 
-以下错误均属于认证或环境状态问题，需先按建议动作处理后再重试（业务命令遇站点拦截或验证码仍返回 `BLOCKED`）：
+以下错误与认证、环境或 CLI 与 daemon 的连接状态有关，需先按建议动作处理后再重试（业务命令遇站点拦截或验证码仍返回 `BLOCKED`）：
 
 | 错误码 | 触发来源 | 触发场景 | 建议处理动作 |
 | :--- | :--- | :--- | :--- |
 | `AUTH_REQUIRED` / `AUTH_EXPIRED` | 业务采集命令 | 检测到未登录或会话已失效 | 调用 `<domain>/login`（不带 `--wait`）尝试续期 |
-| `MANUAL_LOGIN_REQUIRED` | `<domain>/login` | 遇到扫码、短信、滑块、Magic Link 或 `--wait` 未完成 | 展示 `loginUrl`，或执行 `websculpt <domain> login --wait` 等待扫码完成 |
+| `MANUAL_LOGIN_REQUIRED` | `<domain>/login` | 遇到扫码、短信、滑块、Magic Link，或 `--wait` 未完成（`reason` 为 `timeout` / `aborted` / `page_closed`） | 展示 `loginUrl`，或执行 `websculpt <domain> login --wait` 等待扫码完成 |
+| `COMMAND_CANCELLED` | daemon（协议级 `cancel`） | 调用方通过 `cancel` 协作取消非 `login --wait` 的 run；CLI 自身只在 `login --wait` 时发送取消 | 按需重试；`login --wait` 的协作取消返回 `MANUAL_LOGIN_REQUIRED` 与 `reason: "aborted"` |
+| `CLIENT_DISCONNECTED` | daemon | 调用方连接断开，命令被强制终止 | 重新连接后重试；daemon 会在有界清理后释放会话与同域锁 |
 | `SECRETS_UNAVAILABLE` | 需要凭据的命令 | 未配置 `secrets`、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败 | 运行 `websculpt secret check` 按提示修复环境 |
 | `SECRET_NOT_FOUND` | 需要凭据的命令 | 密码库可正常解锁，但缺少对应 `domain` 记录、缺少字段或存在同名冲突 | 在 KeePassXC 中补录记录或清理重复项 |
 
-扩展命令失败输出示例（`MANUAL_LOGIN_REQUIRED` 及其扩展字段属于后续变更，当前版本尚未实现）：
+扩展命令失败输出示例（`reason` 仅在人工等待未完成时出现）：
 
 ```json
 {
@@ -410,7 +427,8 @@ export default async (page, params, cwd, ctx) => {
   "error": {
     "code": "MANUAL_LOGIN_REQUIRED",
     "message": "该平台需要人工扫码完成登录",
-    "loginUrl": "https://www.xiaohongshu.com/"
+    "loginUrl": "https://www.xiaohongshu.com/",
+    "reason": "timeout"
   },
   "meta": {
     "duration": 1240,

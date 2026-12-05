@@ -1,7 +1,7 @@
 # WebSculpt Authentication Implementation Design Decisions
 
 ::: info Document status
-This document records the settled implementation decisions for the authentication and credential capabilities. The first change (KeePassXC credentials and auto-login) is implemented; the second change (manual login and session lifecycle: `ctx.waitUntil()`, `--wait`, `logout`, `ctx.clearDomainStorage()`) is not implemented yet. For the user- and AI-agent-facing command contract see [`Auth.md`](./Auth.md); this document is for implementers and explains the decision background, runtime boundaries, and key-scenario choices.
+This document records the settled implementation decisions for the authentication and credential capabilities. Account/password auto-login, manual login (`--wait`), `ctx.clearDomainStorage()`, `logout`, two-channel cancellation, and the session lifecycle are implemented; real-browser storage verification and controlled-site acceptance are recorded in 7.10 and 7.11, while the full real-terminal `Ctrl+C` acceptance still requires an interactive terminal (7.12). For the user- and AI-agent-facing command contract see [`Auth.md`](./Auth.md); this document is for implementers and explains the decision background, runtime boundaries, and key-scenario choices.
 :::
 
 ## 1. Goals and Non-Goals
@@ -162,9 +162,16 @@ If the npm route is reconsidered in the future, the full implications of decrypt
 - A successful QR scan, timeout, user cancellation, and manual tab close all end the wait.
 - The dedicated login tab is closed directly on every exit path and does not return to the ordinary page pool.
 - `login` and `logout` for the same domain execute serially; `auth-status` remains read-only.
-- The first `Ctrl+C` performs an orderly cancellation: stop waiting, reclaim the tab, and return `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"`.
-- The CLI process exit code for orderly cancellation is `130`; a second `Ctrl+C` may force exit immediately.
+- The first `Ctrl+C` performs a cooperative cancellation: stop waiting, reclaim the tab, and return `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"`.
+- The CLI process exit code for cooperative cancellation is `130`; a second `Ctrl+C` may force exit immediately.
 - Timeout and manual page close use `reason: "timeout"` and `reason: "page_closed"` respectively.
+
+Implementation notes (2026-12-05):
+
+- `wait` is a valueless manifest parameter with `type: "boolean"`; an omitted flag reaches the handler as `"false"`.
+- The executor records cancellation at the queued, preparing, handler, cleanup, and settled stages. Cooperative cancellation and disconnect use independent channels and map to `MANUAL_LOGIN_REQUIRED` (aborted) / `COMMAND_CANCELLED` / `CLIENT_DISCONNECTED`; a business error that already settled is never overwritten based on signal state.
+- The first `Ctrl+C` sends `cancel` on the same connection and keeps waiting for the structured result; explicit cancellation stops the client from replaying the request against a fresh daemon and also stops the daemon's stale-connection retry. The second `Ctrl+C` exits immediately with 130, and the socket close triggers the daemon's disconnect channel.
+- Authentication page closure is bounded by the smaller of 5 seconds and the remaining overall deadline; a rejected or hung close returns a cleanup error or records a redacted log entry but never holds the active session and same-domain lock indefinitely.
 
 ### D08: `logout` Targets Login-State Invalidation
 
@@ -177,6 +184,13 @@ If the npm route is reconsidered in the future, the full implications of decrypt
 - Do not promise to clear all sessionStorage in all the user's existing tabs, and do not describe `logout` as absolute data erasure.
 - Cookie domains and storage origins are handled separately in the implementation; do not assume they share the same matching rule.
 - Platforms such as YouTube that share a primary account must not sign out or clear shared sessions such as Google.
+
+Implementation notes (2026-12-05):
+
+- Cookies are cleared exactly by the supplied domain string; host-only `github.com` and `.github.com` are independent targets, with no leading-dot merging or suffix matching.
+- localStorage uses `Storage.clearDataForOrigin` on a **page-level** CDP session with `storageTypes` set only to `local_storage`. On Chrome 158 the browser-level session returns `Internal error` for this command, so the page-level session is used (see 7.10).
+- sessionStorage is cleared inside one `page.evaluate` task after checking `location.protocol` and `location.hostname`; navigating to a control site is never cleared.
+- `login` and `logout` share the `auth-write:<domain>` queue key; ordinary commands and different domains do not enter that lock.
 
 ### D09: Strict Configuration and Unified Paths
 
@@ -233,7 +247,7 @@ If the npm route is reconsidered in the future, the full implications of decrypt
 | `secret list/check` | **Yes** | The CLI process calls the adapter directly, bypassing the browser daemon |
 | Modify `secrets` configuration | Takes effect on next need | Does not require restarting the daemon |
 | Business command returns `AUTH_REQUIRED` | No | Waits for the caller to explicitly run `login` |
-| First `Ctrl+C` during `--wait` | No | Orderly cancellation, `reason: "aborted"`, exit code 130 |
+| First `Ctrl+C` during `--wait` | No | Cooperative cancellation, `reason: "aborted"`, exit code 130 |
 
 ## 6. KeePassXC Subprocess Constraints
 
@@ -361,6 +375,39 @@ Risk-control branch: when the same account submitted credentials from a fresh he
 
 Boundary: HN does not support TOTP, so this only covers the real-site credential path; real-site TOTP remains unverified. The environment also exposed a listening-address issue: a Chrome 158 instance started with `--remote-debugging-port=9222` may listen only on `[::1]:9222`, while the daemon uses `127.0.0.1:9222`; adding `--remote-debugging-address=127.0.0.1` to the shortcut restored connectivity.
 
+### 7.10 Real-Browser Storage Probe (2026-12-05)
+
+Script: `node tests/e2e/manual/run-auth-storage-probe.mjs`. Environment: Windows 11, Chrome 158.0.8127.108 (reusing 9222); the controlled hosts `target.localhost` and `control.localhost` resolve to loopback. All 14 checks passed.
+
+- A host-only Cookie has domain `target.localhost`; a `Domain=target.localhost` Cookie has `.target.localhost`. Clearing the bare domain removes only the host-only Cookie, and clearing the leading-dot domain removes only the domain Cookie.
+- A browser-level CDP session returns `Internal error` from `Storage.clearDataForOrigin(origin, "local_storage")`; a page-level CDP session clears localStorage successfully.
+- On this build the `local_storage` clear also empties the current page's same-origin sessionStorage; the page-level clear remains as designed, and additionally clearing the current page's sessionStorage does not violate the boundary.
+- The sessionStorage guard checks protocol and hostname inside one `page.evaluate` task: the matching page is cleared; after navigating to the control host the same guard returns false and the control page's sessionStorage survives.
+- The CDP session detaches successfully in `finally`.
+
+Boundary: localStorage was not seeded on a real HTTPS origin (the controlled page is HTTP and covers the current-page-origin branch); construction of the canonical HTTPS origin is covered by unit tests. Other Chrome versions may support browser-level sessions; the implementation does not depend on that behavior.
+
+### 7.11 Controlled Manual Login and Logout Acceptance (2026-12-05)
+
+Script: `node tests/e2e/manual/run-auth-lifecycle-acceptance.mjs`. The real path is the compiled `node dist/cli/index.js → daemon → browser handler`; the controlled site uses three independent Cookie domains: `target.localhost`, `control.localhost`, and `idp.localhost`. All 42 checks passed.
+
+- Immediate return: `login` returns `MANUAL_LOGIN_REQUIRED` with `loginUrl` and closes the login tab.
+- Wait success: `login --wait` keeps the login page open, returns `loggedIn: true` after a simulated scan, and closes the tab.
+- Timeout and manual close: return `reason: "timeout"` and `"page_closed"` respectively, with no residual tabs.
+- Direct disconnect: after forcibly ending a waiting CLI, the daemon reclaims the page boundedly and a later ordinary command still runs (session and same-domain lock released).
+- An `auth-status` detection failure returns an error instead of a false `loggedIn: false`.
+- Same-domain `login` / `logout` serialize: logout does not reach the server while login waits; after login settles, logout executes exactly once.
+- `logout`: replaying the old target session credential is rejected; the control platform and shared IdP old sessions are still accepted; target host-only and domain Cookies plus current-page localStorage/sessionStorage are all cleared; repeated logout is idempotent without another server call; invalid storage targets return an error; an inseparable shared account does not report false success; 0 residual tabs.
+- No KeePassXC read occurs at any point (the commands declare no `secrets`).
+
+Boundary: the scan is simulated by injecting a controlled-site Cookie over CDP rather than a real third-party platform; only Windows + Chrome 158 is covered; real-terminal `Ctrl+C` is not included.
+
+### 7.12 Real-Terminal Two-Stage Ctrl+C (Pending User Execution)
+
+The script `tests/e2e/manual/run-sigint-probe.mjs` creates a console for a temporary child via `Start-Process` and attempts `AttachConsole` + `GenerateConsoleCtrlEvent`. In this hosted session the APIs return success but neither process receives a console event (there is no real interactive console), so the probe cannot produce a conclusion here.
+
+The full first/second `Ctrl+C` acceptance of `login --wait` in a real terminal (structured `aborted`, exit code 130, forced exit, daemon tab/session/queue-lock reclamation) still requires execution by the user in an interactive Windows terminal; a `process.emit("SIGINT")` unit result must not substitute for that acceptance.
+
 ## 8. Uncovered and Follow-up Verification Items
 
 The following items are not part of this change's delivered scope or still require later environment verification:
@@ -371,8 +418,8 @@ The following items are not part of this change's delivered scope or still requi
 4. The actual GUI flow for creating an empty-master-password + keyfile database per the user documentation (covered by 7.8).
 5. Whether the existing Chrome / CDP can complete filling, submission, and state detection of a controlled login page while Windows is locked (covered by 7.7).
 6. An account/password + TOTP login on one representative real website, to confirm risk-control branches and the platform-command maintenance cost (the account/password part is covered by 7.9 on Hacker News; Hacker News does not support TOTP, so real-site TOTP remains uncovered).
-7. Consistency between the actual cleanup capability for cookies, localStorage, and sessionStorage and the `logout` acceptance criteria.
-8. End-to-end cancellation behavior among CLI `Ctrl+C`, socket disconnect, and daemon tab reclamation.
+7. Consistency between the actual cleanup capability for cookies, localStorage, and sessionStorage and the `logout` acceptance criteria (covered by 7.10 and 7.11; a canonical HTTPS origin and real third-party platforms remain uncovered).
+8. End-to-end cancellation behavior among CLI `Ctrl+C`, socket disconnect, and daemon tab reclamation (disconnect and cooperative cancellation are covered by the bounded cleanup in 7.11; real-terminal two-stage `Ctrl+C` awaits user acceptance in 7.12).
 9. Recovery behavior of the daemon and browser connection after shutdown/restart, sleep, or hibernation.
 
 Item 3 is addressed in this change by locating entries before reading values; item 6's account/password part is covered by 7.9, while real-site TOTP remains uncovered.
@@ -392,9 +439,11 @@ If verification finds that the official CLI cannot satisfy the settled user cont
 | macOS / Linux / headless Linux | Not covered | Implemented only against cross-platform code constraints; not measured |
 | Existing databases protected by a master password | Not supported | The first version supports keyfile-only unlock only |
 | Real-website account/password login | Verified (2026-12-05, Hacker News) | Real browser and real account: credential login succeeded, the second login reused the session without reading the vault; a fresh headless profile triggered CAPTCHA and the runtime did not bypass it; Hacker News does not support TOTP, so real-site TOTP remains uncovered |
-| Manual login, `--wait`, `logout` | Follow-up change | Not part of this change |
+| Manual login, `--wait`, `logout` | Verified (2026-12-05, controlled site) | Real CLI→daemon→browser path, 42 checks passed: immediate return, wait success, timeout, manual close, disconnect cleanup, login/logout serialization, server revocation and old-credential replay, Cookie/storage clearing, platform isolation, idempotent logout; real-terminal `Ctrl+C` still awaits user acceptance (7.12) |
 
 ## 10. Implementation Change Split Plan
+
+> This section records the split rationale and acceptance boundary; both changes are implemented. See 7.6–7.12 for status and verification records.
 
 The authentication and credential capabilities are split into two serial OpenSpec changes, divided vertically by independently acceptable user capabilities rather than horizontally by internal modules such as CLI and daemon. The first change establishes account/password auto-login; the second completes manual login and session logout.
 
@@ -417,7 +466,7 @@ Does not include:
 
 - `ctx.waitUntil()` and `--wait` for QR code login.
 - The complete interaction contract of `MANUAL_LOGIN_REQUIRED`.
-- Orderly `Ctrl+C` cancellation during waiting.
+- Cooperative `Ctrl+C` cancellation during waiting.
 - `ctx.clearDomainStorage()` and the complete `logout` lifecycle.
 
 **Independent acceptance**:
@@ -437,7 +486,7 @@ Includes:
 
 - The success, timeout, tab-close, and cancellation semantics of `ctx.waitUntil()` and `login --wait`.
 - Allowlisted propagation of `loginUrl` / `reason` for `MANUAL_LOGIN_REQUIRED`.
-- Orderly cancellation on the first `Ctrl+C` with exit code 130; a second `Ctrl+C` may force exit.
+- Cooperative cancellation on the first `Ctrl+C` with exit code 130; a second `Ctrl+C` may force exit.
 - Daemon wait termination and tab reclamation after a socket disconnect.
 - Direct closing of the login page on all exit paths, without returning to the ordinary page pool.
 - Serial execution of `login` and `logout` for the same domain.
@@ -450,4 +499,4 @@ Includes:
 2. Without configuring KeePassXC, QR code, SSO, and Magic Link flows remain usable.
 3. After logout, the target platform's login state is invalidated while other platforms and shared primary accounts are unaffected.
 
-Change two depends on change one at the code level, but its functional acceptance does not require the password vault and can independently verify manual login and session lifecycle. The two changes must not be implemented in parallel; start change two only after change one's acceptance is complete.
+Change two depends on change one at the code level, but its functional acceptance does not require the password vault and can independently verify manual login and session lifecycle. The two changes were implemented in that order.

@@ -114,6 +114,27 @@ export function parseBrowserCommandRequest(input: unknown): BrowserCommandReques
 }
 
 /**
+ * Validates the params of a `cancel` request and returns the target run ID.
+ * The target must belong to the same connection; that check happens server-side.
+ */
+export function parseCancelRequestParams(input: unknown): number {
+	if (!isRecord(input) || typeof input.requestId !== "number" || !Number.isInteger(input.requestId)) {
+		throw invalidParams("'params.requestId' must be an integer");
+	}
+	return input.requestId;
+}
+
+/**
+ * True when a browser command runs a manual login in waiting mode.
+ *
+ * Both the CLI (two-stage SIGINT) and the daemon (cancellation mapping) must
+ * agree on this rule, so it is defined once for both processes.
+ */
+export function isManualLoginWait(action: string, params: Record<string, string>): boolean {
+	return action === "login" && params.wait === "true";
+}
+
+/**
  * Splits a buffer into complete lines and returns the remaining incomplete buffer.
  */
 export function splitLines(buffer: string): [string[], string] {

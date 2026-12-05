@@ -13,12 +13,17 @@ export interface SecretsDeclaration {
 	optional?: SecretField[];
 }
 
+/** CLI shape of a command parameter. Omitted types keep the legacy value-option form. */
+export type CommandParameterType = "string" | "boolean";
+
 /** Defines a single parameter for an extension command. */
 export interface CommandParameter {
 	name: string;
 	description?: string;
 	required?: boolean;
 	default?: string | number | boolean;
+	/** Explicit CLI type; `boolean` registers a valueless flag. */
+	type?: CommandParameterType;
 }
 
 /** Defines the metadata and contract for a single WebSculpt command. */

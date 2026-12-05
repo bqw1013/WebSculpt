@@ -318,6 +318,37 @@ describe("command registry", () => {
 			expect(runPayload.success).toBe(true);
 			expect(runPayload.data.value).toBe("auto");
 		});
+
+		it("passes boolean flags as true and omitted flags as false", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			const booleanPackage = {
+				code: "export default async function(params) { return { wait: params.wait }; }\n",
+				manifest: {
+					action: "waittest",
+					description: "Test boolean parameter",
+					domain: "test",
+					id: "test-waittest",
+					parameters: [{ name: "wait", description: "Wait", type: "boolean" as const }],
+					runtime: "node" as const,
+					requiresBrowser: false,
+				},
+			};
+			const { createPayload, createResult } = await registerUserCommand(
+				homeDir,
+				"boolean-test-package",
+				booleanPackage,
+			);
+			expect(createResult.exitCode).toBe(0);
+			expect(createPayload.success).toBe(true);
+
+			const withFlag = await runSourceCli(["test", "waittest", "--wait"], homeDir);
+			expect(parseJsonOutput<{ data: { wait: string } }>(withFlag.stdout).data.wait).toBe("true");
+
+			const withoutFlag = await runSourceCli(["test", "waittest"], homeDir);
+			expect(parseJsonOutput<{ data: { wait: string } }>(withoutFlag.stdout).data.wait).toBe("false");
+		});
 	});
 
 	describe("command remove", () => {

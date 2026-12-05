@@ -13,7 +13,7 @@
     },
     {
       "name": "limit",
-      "type": "integer",
+      "type": "string",
       "required": false,
       "default": "20",
       "description": "Maximum discussions to return (1-100, default 20). The HF API returns a fixed 50 per page (limit/start ignored); the command fetches enough pages and slices. (返回条数上限，1-100，默认 20。API 固定 50/页，命令按需翻页并截取。)"

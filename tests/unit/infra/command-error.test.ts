@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createCommandError, normalizeCommandError } from "../../../src/infra/command-error.js";
+import {
+	commandErrorFromPayload,
+	createCommandError,
+	normalizeCommandError,
+} from "../../../src/infra/command-error.js";
 import { secretNotFound } from "../../../src/infra/secrets/types.js";
 
 describe("normalizeCommandError", () => {
@@ -80,5 +84,85 @@ describe("createCommandError", () => {
 		expect(withoutExtension.code).toBe("SOMETHING_FAILED");
 		expect(withoutExtension.domain).toBeUndefined();
 		expect(withoutExtension.field).toBeUndefined();
+	});
+});
+
+describe("MANUAL_LOGIN_REQUIRED extensions", () => {
+	it("keeps a known loginUrl and reason", () => {
+		const error = createCommandError("MANUAL_LOGIN_REQUIRED", "scan to sign in", {
+			loginUrl: "https://example.com/login",
+			reason: "timeout",
+		});
+
+		expect(normalizeCommandError(error)).toEqual({
+			code: "MANUAL_LOGIN_REQUIRED",
+			message: "scan to sign in",
+			loginUrl: "https://example.com/login",
+			reason: "timeout",
+		});
+	});
+
+	it("accepts every documented reason", () => {
+		for (const reason of ["timeout", "aborted", "page_closed"] as const) {
+			const error = createCommandError("MANUAL_LOGIN_REQUIRED", "pending", { reason });
+			expect(normalizeCommandError(error).reason).toBe(reason);
+		}
+	});
+
+	it("drops an invalid reason and unknown properties", () => {
+		const error = new Error("pending") as Error & Record<string, unknown>;
+		error.code = "MANUAL_LOGIN_REQUIRED";
+		error.reason = "failed";
+		error.loginUrl = "https://example.com/login";
+		error.secret = "leak";
+
+		expect(normalizeCommandError(error)).toEqual({
+			code: "MANUAL_LOGIN_REQUIRED",
+			message: "pending",
+			loginUrl: "https://example.com/login",
+		});
+	});
+
+	it("drops non-string loginUrl values", () => {
+		const error = new Error("pending") as Error & Record<string, unknown>;
+		error.code = "MANUAL_LOGIN_REQUIRED";
+		error.loginUrl = 42;
+
+		expect(normalizeCommandError(error)).toEqual({ code: "MANUAL_LOGIN_REQUIRED", message: "pending" });
+	});
+});
+
+describe("commandErrorFromPayload", () => {
+	it("restores allowlisted fields from a normalized payload", () => {
+		const restored = commandErrorFromPayload({
+			code: "MANUAL_LOGIN_REQUIRED",
+			message: "scan to sign in",
+			loginUrl: "https://example.com/login",
+			reason: "aborted",
+		});
+
+		expect(restored).toMatchObject({
+			code: "MANUAL_LOGIN_REQUIRED",
+			message: "scan to sign in",
+			loginUrl: "https://example.com/login",
+			reason: "aborted",
+		});
+		expect(normalizeCommandError(restored)).toEqual({
+			code: "MANUAL_LOGIN_REQUIRED",
+			message: "scan to sign in",
+			loginUrl: "https://example.com/login",
+			reason: "aborted",
+		});
+	});
+
+	it("restores secret location fields", () => {
+		const restored = commandErrorFromPayload({
+			code: "SECRET_NOT_FOUND",
+			message: "missing",
+			domain: "github",
+			field: "password",
+		});
+
+		expect(restored).toMatchObject({ domain: "github", field: "password" });
 	});
 });

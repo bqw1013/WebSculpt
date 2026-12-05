@@ -8,6 +8,7 @@ export interface CommandParameter {
 	description?: string;
 	required?: boolean;
 	default?: string | number | boolean;
+	type?: "string" | "boolean";
 }
 
 export interface CommandManifest {

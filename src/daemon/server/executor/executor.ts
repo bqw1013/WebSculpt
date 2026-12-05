@@ -3,8 +3,16 @@ import { createCommandError } from "../../../infra/command-error.js";
 import { createSecretRedactor, redactCommandError } from "../../../infra/secrets/redaction.js";
 import type { SecretsService } from "../../../infra/secrets/service.js";
 import type { BrowserCommandRequest } from "../../shared/protocol.js";
+import { logEvent } from "../observability/logger.js";
 import { acquirePage, releasePage, withBrowser } from "./browser-manager.js";
 import { type CommandContext, createCommandContext } from "./command-context.js";
+import { closePageBounded, createCommandLifecycle, DEFAULT_CLOSE_TIMEOUT_MS } from "./command-lifecycle.js";
+import {
+	createExecutionCancellation,
+	type ExecutionCancellation,
+	ExecutionInterrupted,
+	interruptionError,
+} from "./execution-cancellation.js";
 import { resolveBrowserExecutionPolicy } from "./execution-policy.js";
 import { loadCommandModule } from "./module-loader.js";
 
@@ -12,9 +20,11 @@ const COMMAND_TIMEOUT_MS = process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS
 	? Number(process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS)
 	: 20 * 60 * 1000; // 20 minutes
 
-/** Test seam for the secrets service factory. */
+/** Test seam for the secrets service factory and cleanup bound. */
 export interface ExecuteCommandOptions {
 	createSecretsService?: () => Promise<SecretsService>;
+	/** Overrides the cleanup page-close bound; used by tests. */
+	closeTimeoutMs?: number;
 }
 
 type BrowserCommandHandler = (
@@ -23,14 +33,6 @@ type BrowserCommandHandler = (
 	cwd?: string,
 	ctx?: CommandContext,
 ) => Promise<unknown>;
-
-function createTimeoutError(): Error {
-	return createCommandError("COMMAND_TIMEOUT", "Command execution timed out");
-}
-
-function createClientDisconnectedError(): Error {
-	return createCommandError("CLIENT_DISCONNECTED", "Client disconnected before command completed");
-}
 
 /**
  * Normalizes command output to the JSON structure that crosses IPC.
@@ -48,103 +50,114 @@ function toJsonCompatible(value: unknown): unknown {
  * cache is managed by file modification time: unchanged files reuse the cached
  * module, modified files trigger a reload.
  *
- * Every execution gets its own redactor and command context. Results and
- * errors are redacted before they leave this boundary. The page is disposed in
- * `finally` according to the resolved execution policy, so login pages never
- * enter the reusable pool even on timeout or client disconnect.
- *
- * A 20-minute safety timeout is enforced: if the handler has not completed
- * within that window, the page is forcibly closed so the session slot is
- * released and the daemon does not leak resources.
+ * One deadline, started at dequeue, bounds browser attachment, page
+ * acquisition, module loading, the handler, and cleanup. Results and errors
+ * are redacted before they leave this boundary. Authentication pages and the
+ * pages of interrupted runs are closed within the cleanup bound instead of
+ * returning to the pool.
  */
 export async function executeCommand(
 	request: BrowserCommandRequest,
-	signal?: AbortSignal,
+	cancellation: ExecutionCancellation = createExecutionCancellation(),
 	options: ExecuteCommandOptions = {},
 ): Promise<unknown> {
 	const policy = resolveBrowserExecutionPolicy(request.command);
 	const redactor = createSecretRedactor();
-	const ctx = createCommandContext({
-		domain: request.command.domain,
-		secrets: request.command.secrets,
-		signal,
-		redactor,
-		createService: options.createSecretsService,
+	const lifecycle = createCommandLifecycle({
+		cancellation,
+		timeoutMs: COMMAND_TIMEOUT_MS,
+		closeTimeoutMs: options.closeTimeoutMs,
 	});
 
-	return withBrowser(async () => {
-		let page: Page | undefined;
-		let timeoutHandle: NodeJS.Timeout | null = null;
-		let abortHandler: (() => void) | null = null;
-		let timedOut = false;
+	let page: Page | undefined;
+	let result: unknown;
+	let failure: { error: unknown; interrupted: boolean } | null = null;
 
-		try {
-			page = await acquirePage();
-			if (signal?.aborted) {
-				throw createClientDisconnectedError();
-			}
+	try {
+		lifecycle.markStage("preparing");
+		// A cancelled or timed-out run must not re-acquire a page through the
+		// stale-connection retry.
+		const attached = await lifecycle.run(
+			() =>
+				withBrowser(
+					async (browser) => {
+						const acquired = await acquirePage();
+						return { browser, page: acquired };
+					},
+					{ shouldRetry: () => cancellation.cause() === null && !lifecycle.isInterrupted() },
+				),
+			(late) => {
+				// The run has already settled, so this close uses a fixed bound.
+				void closePageBounded(late.page, DEFAULT_CLOSE_TIMEOUT_MS).then((error) => {
+					if (error) {
+						logCleanupFailure(error, redactor);
+					}
+				});
+			},
+		);
+		page = attached.page;
 
-			let rejectDeadline: (error: Error) => void = () => {};
-			const deadline = new Promise<never>((_resolve, reject) => {
-				rejectDeadline = reject;
-			});
+		const ctx = createCommandContext({
+			domain: request.command.domain,
+			secrets: request.command.secrets,
+			signal: cancellation.combined,
+			redactor,
+			page: attached.page,
+			createService: options.createSecretsService,
+		});
 
-			abortHandler = () => {
-				page?.close().catch(() => {});
-				rejectDeadline(createClientDisconnectedError());
-			};
-			signal?.addEventListener("abort", abortHandler, { once: true });
+		const module = await lifecycle.run(() => loadCommandModule(request.commandPath));
+		const handler = (module as Record<string, unknown>).default;
+		if (typeof handler !== "function") {
+			throw new Error(`Command module at ${request.commandPath} does not export a default function`);
+		}
 
-			timeoutHandle = setTimeout(() => {
-				timedOut = true;
-				page?.close().catch(() => {});
-				rejectDeadline(createTimeoutError());
-			}, COMMAND_TIMEOUT_MS);
+		lifecycle.markStage("handler");
+		const handlerResult = await lifecycle.run(() =>
+			(handler as BrowserCommandHandler)(attached.page, request.params, request.cwd, ctx),
+		);
+		result = redactor.redactValue(toJsonCompatible(handlerResult));
+	} catch (error) {
+		failure =
+			error instanceof ExecutionInterrupted
+				? { error: interruptionError(error, request), interrupted: true }
+				: { error, interrupted: false };
+	}
 
-			const module = await Promise.race([loadCommandModule(request.commandPath), deadline]);
-			if (timedOut) {
-				throw createTimeoutError();
-			}
-			const handler = (module as Record<string, unknown>).default;
-
-			if (typeof handler !== "function") {
-				throw new Error(`Command module at ${request.commandPath} does not export a default function`);
-			}
-
-			const execution = Promise.resolve((handler as BrowserCommandHandler)(page, request.params, request.cwd, ctx));
-			// The deadline may settle the race first; swallow the handler's later rejection.
-			execution.catch(() => {});
-
-			const result = await Promise.race([execution, deadline]);
-			if (signal?.aborted) {
-				throw createClientDisconnectedError();
-			}
-			if (timedOut) {
-				throw createTimeoutError();
-			}
-			return redactor.redactValue(toJsonCompatible(result));
-		} catch (err) {
-			if (signal?.aborted) {
-				throw createClientDisconnectedError();
-			}
-			if (timedOut) {
-				throw createTimeoutError();
-			}
-			throw redactCommandError(err, redactor);
-		} finally {
-			if (timeoutHandle) {
-				clearTimeout(timeoutHandle);
-			}
-			if (abortHandler) {
-				signal?.removeEventListener("abort", abortHandler);
-			}
-			if (page) {
-				if (policy.pageDisposition === "close") {
-					await page.close().catch(() => {});
-				} else {
-					await releasePage(page).catch(() => {});
-				}
+	lifecycle.markStage("cleanup");
+	let cleanupError: Error | null = null;
+	try {
+		if (page) {
+			// An interrupted handler may still be running, so its page must not
+			// be shared with a later command.
+			if (policy.pageDisposition === "close" || failure?.interrupted) {
+				cleanupError = await lifecycle.closePage(page);
+			} else {
+				await releasePage(page).catch(() => {});
 			}
 		}
-	});
+	} finally {
+		lifecycle.finish();
+	}
+
+	if (failure) {
+		if (cleanupError) {
+			logCleanupFailure(cleanupError, redactor);
+		}
+		throw redactCommandError(failure.error, redactor);
+	}
+
+	if (cleanupError) {
+		logCleanupFailure(cleanupError, redactor);
+		throw redactCommandError(
+			createCommandError("COMMAND_EXECUTION_ERROR", `Failed to close the command page: ${cleanupError.message}`),
+			redactor,
+		);
+	}
+
+	return result;
+}
+
+function logCleanupFailure(error: Error, redactor: ReturnType<typeof createSecretRedactor>): void {
+	logEvent("ERROR", "command_cleanup_failed", { message: redactor.redactText(error.message) });
 }

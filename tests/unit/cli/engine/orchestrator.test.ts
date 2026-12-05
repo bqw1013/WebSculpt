@@ -126,3 +126,30 @@ describe("executeCommand", () => {
 		expect(result.error).toEqual({ code: "COMMAND_EXECUTION_ERROR", message: "plain failure" });
 	});
 });
+
+describe("executeCommand manual login errors", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("keeps allowlisted loginUrl and reason for MANUAL_LOGIN_REQUIRED", async () => {
+		vi.mocked(runCommand).mockRejectedValue(
+			codedError("MANUAL_LOGIN_REQUIRED", "scan to sign in", {
+				loginUrl: "https://example.com/login",
+				reason: "timeout",
+				secret: "leak",
+			}),
+		);
+
+		const result = await executeCommand(resolved, {});
+
+		expect(result.success).toBe(false);
+		if (result.success) return;
+		expect(result.error).toEqual({
+			code: "MANUAL_LOGIN_REQUIRED",
+			message: "scan to sign in",
+			loginUrl: "https://example.com/login",
+			reason: "timeout",
+		});
+	});
+});

@@ -230,6 +230,18 @@ daemon 集中管理浏览器资源，负责内存监控、执行次数阈值触�
 
 运行时对凭据只做声明式读取、短期持有和结构化出口脱敏，不构成针对恶意命令的凭据沙箱，也不承诺防御命令主动打印、写文件或联网外泄。详见 [`Auth-Design.md`](./Auth-Design.md)。
 
+### 6.2 浏览器执行生命周期（`src/daemon/server/executor/`）
+
+browser 命令的执行按职责拆分为窄模块：
+
+- `execution-cancellation`：每次 run 的协作取消与断连双通道及统一用户错误映射。
+- `command-lifecycle`：出队后启动的总 deadline、阶段竞争与有界页面关闭。
+- `wait-until`：`ctx.waitUntil()` 的轮询与终止语义。
+- `domain-storage`：`ctx.clearDomainStorage()` 的域名预检与 Cookie/localStorage/sessionStorage 清理。
+- `command-context`：组合 secrets、waitUntil 与 clearDomainStorage，不持有轮询、取消状态机或 CDP 细节。
+
+socket server 按请求 ID 索引同连接的 run，支持 `cancel` 协作取消；断连独立触发强制终止。同 domain 的 login/logout 使用 `auth-write:<domain>` 队列串行，认证页在所有退出路径直接关闭。排队阶段取消由 run handler 映射，出队后由 executor 按实际结算顺序处理，已结算的业务异常不会被 signal 状态覆盖。机制细节与实测结论见 [`Auth-Design.md`](./Auth-Design.md) 的 D07、D08 与 7.10。
+
 ---
 
 ## 7. 目录规划

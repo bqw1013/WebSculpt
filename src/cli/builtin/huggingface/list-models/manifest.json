@@ -32,7 +32,7 @@
     },
     {
       "name": "limit",
-      "type": "integer",
+      "type": "string",
       "required": false,
       "default": "20",
       "description": "Maximum models to return (1-100, default 20). (返回条数上限，1-100，默认 20。)"

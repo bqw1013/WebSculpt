@@ -70,7 +70,7 @@ interface SocketRequest {
 interface SocketResponse {
   id: number;
   result?: unknown;
-  error?: { message: string; code: string };
+  error?: { message: string; code: string; domain?: string; field?: string; loginUrl?: string; reason?: "timeout" | "aborted" | "page_closed" };
 }
 ```
 
@@ -80,6 +80,15 @@ interface SocketResponse {
   - Parameters: `{ commandPath: string, params: Record<string, string>, cwd?: string, command: { domain: string, action: string, secrets?: { required?: string[], optional?: string[] } } }`
   - `command` carries only non-sensitive metadata such as domain, action, and the secrets declaration; credential values, vault contents, and unlock material never cross IPC
   - On success: The protocol layer wraps the response as `{ success: true, data: unknown }`, and the client unpacks and returns `data`
+  - The overall execution deadline starts after dequeue and covers browser attachment, page acquisition, module loading, the handler, and bounded cleanup; queue wait time does not count against it. The client socket fallback timeout is 25 minutes; for a normal execution this deadline fires first and returns the structured `COMMAND_TIMEOUT`. Same-domain queue wait counts only against the socket fallback, so a long queue can still surface `SOCKET_TIMEOUT` first
+  - `login` and `logout` for the same domain serialize on `auth-write:<domain>`; different domains and ordinary commands are not blocked by that lock
+- `cancel`: Cooperatively cancel a run request on the same connection
+  - Parameters: `{ requestId: number }`; only a still-active run on this connection can be targeted
+  - Returns `{ cancelled: boolean }`; an unknown or completed target returns `cancelled: false` without affecting other requests
+  - The connection remains open and the original run response is still delivered; the cancel acknowledgement and the run response use different request IDs
+  - An unsettled `login --wait` returns `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"`; other cooperative cancellations return `COMMAND_CANCELLED`
+  - Socket close independently triggers the disconnect channel: a run that is not yet cancelled terminates with `CLIENT_DISCONNECTED` and enters bounded cleanup; an already recorded cooperative cancellation keeps its first cause
+  - A duplicate active run request ID on the same connection is rejected
 - `health`: Query daemon health status; no parameters required
 - `stop`: Request graceful shutdown; returns `{ shuttingDown: true }`; no parameters required
 
@@ -143,6 +152,8 @@ When each command is executed:
 3. Load the user command module via dynamic `import()`, execute its default exported function in the Node.js process, and manipulate the page through the Playwright API.
 4. After successful execution, navigate the page to `about:blank` and return it to the pool; close it when it is invalid, already closed, or the pool is full.
 
+A run interrupted by cancellation or timeout never returns its page to the pool; the page is closed within the bounded cleanup time.
+
 A page is not shared with another command during an execution. The pool retains at most as many idle pages as the maximum concurrent session count, and all idle pages are drained when memory reaches the warning threshold.
 
 Command modules are cached by file modification time (mtime). Unchanged files reuse the loaded module; modified files are reloaded with `?t=${mtime}`, avoiding a new Node.js ESM loader record on every execution.
@@ -178,8 +189,8 @@ When a command declares `secrets`, the daemon provides `ctx.secrets.get(field)` 
 
 Execution policy:
 
-- A page whose action is `login` is treated as an authentication-only tab: it is closed directly whether the command succeeds, throws, times out, or the client disconnects, and never returns to the page pool; ordinary commands keep reusing the page pool.
-- `login` commands for the same domain execute serially; `login` for different domains and ordinary commands run concurrently under the existing limits. Queued requests count toward active session capacity, and the page-count limit is re-checked after dequeue and before acquiring a page.
+- A page whose action is `login` or `logout` is treated as an authentication-only tab: it is closed directly whether the command succeeds, throws, times out, is cooperatively cancelled, or the client disconnects, and never returns to the page pool; ordinary commands keep reusing the page pool.
+- `login` and `logout` commands for the same domain share the `auth-write:<domain>` lock and execute serially; different domains and ordinary commands run concurrently under the existing limits. Queued requests count toward active session capacity, and the page-count limit is re-checked after dequeue and before acquiring a page.
 
 Exit redaction:
 
@@ -225,6 +236,7 @@ After accumulating 2000 command executions, the daemon is marked as `restartPend
 | Error Code | Scenario |
 |------------|----------|
 | `INVALID_PARAMS` | Request parameters missing or malformed |
+| `INVALID_REQUEST_ID` | A run request lacks a numeric id |
 | `UNKNOWN_METHOD` | Requested IPC method does not exist |
 | `PARSE_ERROR` | Received data is not valid JSON |
 | `INTERNAL_ERROR` | Internal socket server processing exception |
@@ -233,6 +245,9 @@ After accumulating 2000 command executions, the daemon is marked as `restartPend
 | `DAEMON_RESTARTING` | Daemon is in restartPending drain state |
 | `COMMAND_TIMEOUT` | Command execution timeout (20 minutes) |
 | `CLIENT_DISCONNECTED` | Client socket closed before command completion; normally recorded only in daemon logs |
+| `COMMAND_CANCELLED` | A run other than `login --wait` was cooperatively cancelled by the caller via `cancel` |
+| `MANUAL_LOGIN_REQUIRED` | A manual wait did not complete; carries `loginUrl` / `reason` |
+| `DUPLICATE_REQUEST_ID` | A request ID reused by an active run on the same connection |
 | `BROWSER_ATTACH_REQUIRED` | Need to attach to an existing CDP session |
 
 ### Client and Communication Layer
@@ -241,7 +256,7 @@ After accumulating 2000 command executions, the daemon is marked as `restartPend
 |------------|----------|
 | `DAEMON_START_FAILED` | Daemon failed to start |
 | `DAEMON_UNREACHABLE` | Daemon is started but unreachable |
-| `SOCKET_TIMEOUT` | Client socket request timeout (20 minutes, aligned with command execution timeout) |
+| `SOCKET_TIMEOUT` | Client socket communication fallback timeout (25 minutes, longer than the daemon execution budget; same-domain queue wait counts against it) |
 
 ---
 

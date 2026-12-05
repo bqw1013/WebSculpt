@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { ensureDaemonClient } from "../../../daemon/client/index.js";
-import type { BrowserCommandRequest } from "../../../daemon/shared/protocol.js";
+import { type BrowserCommandRequest, isManualLoginWait } from "../../../daemon/shared/protocol.js";
 import type { CommandManifest } from "../../../types/index.js";
 import { normalizeRuntime } from "../../runtime/index.js";
 
@@ -12,6 +12,8 @@ function buildParams(manifest: CommandManifest, args: Record<string, string>): R
 			params[key] = args[key];
 		} else if (param.default !== undefined) {
 			params[key] = String(param.default);
+		} else if (param.type === "boolean") {
+			params[key] = "false";
 		}
 	}
 	return params;
@@ -55,10 +57,10 @@ const INFRASTRUCTURE_CODES = new Set(["DAEMON_START_FAILED", "DAEMON_UNREACHABLE
 /**
  * Executes a browser runtime command via the websculpt-daemon.
  */
-async function runPlaywrightDaemonCommand(request: BrowserCommandRequest): Promise<unknown> {
+async function runPlaywrightDaemonCommand(request: BrowserCommandRequest, signal?: AbortSignal): Promise<unknown> {
 	try {
 		const client = await ensureDaemonClient();
-		return await client.run(request);
+		return signal ? await client.run(request, { signal }) : await client.run(request);
 	} catch (err) {
 		const execErr = err as Error & { code?: string };
 		const code = execErr.code;
@@ -68,9 +70,10 @@ async function runPlaywrightDaemonCommand(request: BrowserCommandRequest): Promi
 			throw err;
 		}
 
-		// Socket timeout is mapped to a user-facing TIMEOUT code.
+		// Socket fallback timeout: the daemon never answered, so there is no
+		// structured COMMAND_TIMEOUT payload to preserve.
 		if (code === "SOCKET_TIMEOUT") {
-			const error = new Error("Command execution timed out after 60 seconds.");
+			const error = new Error("Command execution timed out waiting for the daemon response.");
 			(error as Error & { code: string }).code = "TIMEOUT";
 			throw error;
 		}
@@ -88,6 +91,35 @@ async function runPlaywrightDaemonCommand(request: BrowserCommandRequest): Promi
 }
 
 /**
+ * Installs the two-stage SIGINT handler used while a `login --wait` runs.
+ *
+ * The first Ctrl+C aborts `signal`, which asks the daemon for a cooperative
+ * cancel while the CLI keeps waiting for the structured result. The second
+ * exits immediately with code 130, which closes the socket and triggers the
+ * daemon's disconnect cancellation. The caller must call `dispose` when the
+ * command settles so listeners never accumulate.
+ */
+export function installWaitCancellation(): { signal: AbortSignal; dispose: () => void } {
+	const controller = new AbortController();
+	let interrupted = false;
+	const onSigint = (): void => {
+		if (!interrupted) {
+			interrupted = true;
+			controller.abort();
+			return;
+		}
+		process.exit(130);
+	};
+	process.on("SIGINT", onSigint);
+	return {
+		signal: controller.signal,
+		dispose: () => {
+			process.off("SIGINT", onSigint);
+		},
+	};
+}
+
+/**
  * Dispatches command execution based on the manifest runtime.
  * New runtimes can be supported by adding cases here without touching the rest of the system.
  */
@@ -102,11 +134,18 @@ export async function runCommand(
 	switch (runtime) {
 		case "node":
 			return await runNodeCommand(commandPath, params);
-		case "browser":
-			return await runPlaywrightDaemonCommand(buildBrowserRequest(manifest, commandPath, params));
-		// Future runtimes can be plugged in below:
-		// case "shell": return await runShellCommand(commandPath, params);
-		// case "python": return await runPythonCommand(commandPath, params);
+		case "browser": {
+			const request = buildBrowserRequest(manifest, commandPath, params);
+			if (!isManualLoginWait(manifest.action, params)) {
+				return await runPlaywrightDaemonCommand(request);
+			}
+			const wait = installWaitCancellation();
+			try {
+				return await runPlaywrightDaemonCommand(request, wait.signal);
+			} finally {
+				wait.dispose();
+			}
+		}
 		default:
 			throw new Error(`Unsupported runtime "${runtime}" for command ${manifest.id}`);
 	}

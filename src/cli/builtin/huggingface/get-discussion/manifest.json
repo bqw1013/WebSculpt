@@ -13,7 +13,7 @@
     },
     {
       "name": "number",
-      "type": "integer",
+      "type": "string",
       "required": true,
       "description": "Discussion number, e.g. 255 (from the URL /discussions/255). Can be taken from the list-discussions output's number field. (讨论编号，取自 URL /discussions/255；可用 list-discussions 输出的 number 字段链式传入。)"
     }

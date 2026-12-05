@@ -75,7 +75,7 @@ Builtin 命令的物理位置在 `src/cli/builtin/<domain>/<action>/`，结构�
 |------|------|------|
 | `description` | `string` | 命令用途，必填且不能为空字符串 |
 | `runtime` | `string` | `node`（默认）、`browser`、`shell`、`python` |
-| `parameters` | `array` | 参数列表，元素为 `{ name, required?, default?, description? }` |
+| `parameters` | `array` | 参数列表，元素为 `{ name, required?, default?, description?, type? }`。`type` 仅接受 `"string"` 或 `"boolean"`；省略时保持值参数 `--name <value>`，声明 `"boolean"` 时注册为无值开关，省略该开关时 handler 收到 `"false"`；其他 `type` 值会返回 `INVALID_PARAM_TYPE` |
 | `prerequisites` | `string[]` | 可选，命令特定的前置条件说明 |
 | `requiresBrowser` | `boolean` | 是否需要浏览器环境；`browser` 运行时必须为 `true`，其他运行时必须为 `false` |
 | `authRequired` | `string` | 可选，命令是否需要登录/认证：`"required"`、`"not-required"`、`"unknown"`（默认） |
@@ -90,6 +90,8 @@ Builtin 命令的物理位置在 `src/cli/builtin/<domain>/<action>/`，结构�
 ### 扩展命令
 
 执行结果默认以 JSON 格式输出，便于程序化和 AI 消费；成功与失败均包含结构化字段（如 `success`、`data`、`error`、`code`、`meta` 等）。
+
+失败结果中的 `error` 只保留统一错误码、消息和白名单扩展字段（如 `SECRET_NOT_FOUND` 的 `domain`/`field`、`MANUAL_LOGIN_REQUIRED` 的 `loginUrl`/`reason`）。`login --wait` 被第一次 `Ctrl+C` 协作取消时返回 `MANUAL_LOGIN_REQUIRED`、`reason: "aborted"`，进程退出码为 `130`；调用方通过 daemon 协议 `cancel` 取消其他 run 时返回 `COMMAND_CANCELLED`（CLI 自身只对 `login --wait` 发送取消）。
 
 ### Meta 命令
 

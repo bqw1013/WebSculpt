@@ -38,6 +38,7 @@ vi.mock("../../../../src/daemon/server/executor/browser-manager.js", async () =>
 
 import { executeCommand } from "../../../../src/daemon/server/executor/executor.js";
 import { createSocketServer, getActiveSessions } from "../../../../src/daemon/server/executor/socket-server.js";
+import { splitLines } from "../../../../src/daemon/shared/protocol.js";
 
 async function createTestSocketPath(): Promise<string> {
 	if (process.platform === "win32") {
@@ -92,13 +93,21 @@ function runRequest(id: number, extra: Record<string, unknown> = {}) {
 describe("socket-server page limit", () => {
 	let socketPath: string;
 	let server: ReturnType<typeof createSocketServer>;
+	let throwDegraded = false;
 
 	beforeEach(async () => {
 		mockPageCount = 0;
+		throwDegraded = false;
 		socketPath = await createTestSocketPath();
 		server = createSocketServer(socketPath, {
 			onStop: () => {},
 			onActivity: () => {},
+			isDegraded: () => {
+				if (throwDegraded) {
+					throw new Error("degraded check failed");
+				}
+				return false;
+			},
 		});
 
 		await new Promise<void>((resolve, reject) => {
@@ -138,7 +147,7 @@ describe("socket-server page limit", () => {
 				cwd: "/home/user/project",
 				command: { domain: "test", action: "cmd" },
 			},
-			expect.any(AbortSignal),
+			expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
 		);
 	});
 
@@ -179,9 +188,9 @@ describe("socket-server page limit", () => {
 
 	it("aborts a running command when its client disconnects", async () => {
 		const aborted = vi.fn();
-		vi.mocked(executeCommand).mockImplementationOnce((_request, signal) => {
+		vi.mocked(executeCommand).mockImplementationOnce((_request, cancellation) => {
 			return new Promise((_resolve, reject) => {
-				signal?.addEventListener(
+				cancellation.disconnect.addEventListener(
 					"abort",
 					() => {
 						aborted();
@@ -203,6 +212,14 @@ describe("socket-server page limit", () => {
 		socket.destroy();
 
 		await vi.waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+	});
+
+	it("returns INTERNAL_ERROR when the health check throws", async () => {
+		throwDegraded = true;
+
+		const parsed = JSON.parse(await sendRequest(socketPath, { id: 7, method: "health" }));
+
+		expect(parsed.error?.code).toBe("INTERNAL_ERROR");
 	});
 });
 
@@ -301,5 +318,216 @@ describe("socket-server login serialization", () => {
 		expect(parsed.error?.code).toBe("DAEMON_PAGE_LIMIT");
 		expect(started).toBe(1);
 		await first;
+	});
+});
+
+interface TestSession {
+	send(request: unknown): void;
+	response(id: number): Promise<import("../../../../src/daemon/shared/protocol.js").SocketResponse>;
+	close(): void;
+}
+
+function connectSession(socketPath: string): Promise<TestSession> {
+	return new Promise((resolve, reject) => {
+		const socket = createConnection(socketPath);
+		let buffer = "";
+		const responses = new Map<number, import("../../../../src/daemon/shared/protocol.js").SocketResponse>();
+		const waiters = new Map<
+			number,
+			(value: import("../../../../src/daemon/shared/protocol.js").SocketResponse) => void
+		>();
+
+		socket.setEncoding("utf-8");
+		socket.on("data", (chunk: string) => {
+			buffer += chunk;
+			let lines: string[];
+			[lines, buffer] = splitLines(buffer);
+			for (const line of lines) {
+				if (!line.trim()) continue;
+				const parsed = JSON.parse(line) as import("../../../../src/daemon/shared/protocol.js").SocketResponse;
+				const waiter = waiters.get(parsed.id);
+				if (waiter) {
+					waiters.delete(parsed.id);
+					waiter(parsed);
+				} else {
+					responses.set(parsed.id, parsed);
+				}
+			}
+		});
+		socket.on("error", reject);
+		socket.on("connect", () => {
+			resolve({
+				send(request) {
+					socket.write(`${JSON.stringify(request)}\n`);
+				},
+				response(id) {
+					const ready = responses.get(id);
+					if (ready) {
+						responses.delete(id);
+						return Promise.resolve(ready);
+					}
+					return new Promise((resolveWaiter) => waiters.set(id, resolveWaiter));
+				},
+				close() {
+					socket.destroy();
+				},
+			});
+		});
+	});
+}
+
+describe("socket-server cooperative cancellation", () => {
+	let socketPath: string;
+	let server: ReturnType<typeof createSocketServer>;
+
+	beforeEach(async () => {
+		mockPageCount = 0;
+		vi.mocked(executeCommand).mockReset().mockResolvedValue("ok");
+		socketPath = await createTestSocketPath();
+		server = createSocketServer(socketPath, {
+			onStop: () => {},
+			onActivity: () => {},
+		});
+
+		await new Promise<void>((resolve, reject) => {
+			server.on("listening", resolve);
+			server.on("error", reject);
+		});
+	});
+
+	afterEach(async () => {
+		server?.close();
+		if (process.platform !== "win32") {
+			try {
+				await unlink(socketPath);
+			} catch {
+				// ignore
+			}
+		}
+	});
+
+	const loginWait = (id: number, domain = "example.com") =>
+		runRequest(id, { params: { wait: "true" }, command: { domain, action: "login" } });
+	const logout = (id: number, domain = "example.com") => runRequest(id, { command: { domain, action: "logout" } });
+
+	it("cancels a queued login --wait and keeps the connection open", { timeout: 5000 }, async () => {
+		let releaseFirst = (): void => {};
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		let calls = 0;
+		vi.mocked(executeCommand).mockImplementation(async (_request, cancellation) => {
+			calls++;
+			if (calls === 1) {
+				await firstGate;
+				return "first";
+			}
+			cancellation.cause();
+			return "second";
+		});
+
+		const session = await connectSession(socketPath);
+		session.send(loginWait(1));
+		await vi.waitFor(() => expect(executeCommand).toHaveBeenCalledTimes(1));
+
+		session.send(loginWait(2));
+		await vi.waitFor(() => expect(getActiveSessions()).toBe(2));
+		session.send({ id: 3, method: "cancel", params: { requestId: 2 } });
+
+		const ack = await session.response(3);
+		expect(ack.result).toEqual({ cancelled: true });
+
+		const cancelled = await session.response(2);
+		expect(cancelled.error).toMatchObject({ code: "MANUAL_LOGIN_REQUIRED", reason: "aborted" });
+		expect(calls).toBe(1);
+
+		releaseFirst();
+		const first = await session.response(1);
+		expect(first.error).toBeUndefined();
+		session.close();
+	});
+
+	it("returns COMMAND_CANCELLED for a cancelled queued logout", { timeout: 5000 }, async () => {
+		let releaseFirst = (): void => {};
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		let calls = 0;
+		vi.mocked(executeCommand).mockImplementation(async () => {
+			calls++;
+			if (calls === 1) {
+				await firstGate;
+			}
+			return "ok";
+		});
+
+		const session = await connectSession(socketPath);
+		session.send(logout(1));
+		await vi.waitFor(() => expect(executeCommand).toHaveBeenCalledTimes(1));
+		session.send(logout(2));
+		await vi.waitFor(() => expect(getActiveSessions()).toBe(2));
+		session.send({ id: 3, method: "cancel", params: { requestId: 2 } });
+
+		const cancelled = await session.response(2);
+		expect(cancelled.error).toMatchObject({ code: "COMMAND_CANCELLED" });
+		releaseFirst();
+		await session.response(1);
+		session.close();
+	});
+
+	it("acknowledges an unknown target without cancelling anything", async () => {
+		const session = await connectSession(socketPath);
+		session.send({ id: 9, method: "cancel", params: { requestId: 1234 } });
+
+		const ack = await session.response(9);
+		expect(ack.result).toEqual({ cancelled: false });
+		session.close();
+	});
+
+	it("does not cancel a run owned by another connection", async () => {
+		let release = (): void => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		vi.mocked(executeCommand).mockImplementation(async () => {
+			await gate;
+			return "ok";
+		});
+
+		const owner = await connectSession(socketPath);
+		const outsider = await connectSession(socketPath);
+		owner.send(logout(1));
+		await vi.waitFor(() => expect(executeCommand).toHaveBeenCalledTimes(1));
+
+		outsider.send({ id: 2, method: "cancel", params: { requestId: 1 } });
+		const ack = await outsider.response(2);
+		expect(ack.result).toEqual({ cancelled: false });
+
+		release();
+		await owner.response(1);
+		owner.close();
+		outsider.close();
+	});
+
+	it("rejects a duplicate active run request id", { timeout: 5000 }, async () => {
+		let release = (): void => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		vi.mocked(executeCommand).mockImplementation(async () => {
+			await gate;
+			return "ok";
+		});
+
+		const session = await connectSession(socketPath);
+		session.send(logout(1));
+		await vi.waitFor(() => expect(executeCommand).toHaveBeenCalledTimes(1));
+		session.send(logout(1));
+
+		const duplicate = await session.response(1);
+		expect(duplicate.error?.code).toBe("DUPLICATE_REQUEST_ID");
+
+		release();
+		session.close();
 	});
 });

@@ -70,7 +70,7 @@ interface SocketRequest {
 interface SocketResponse {
   id: number;
   result?: unknown;
-  error?: { message: string; code: string };
+  error?: { message: string; code: string; domain?: string; field?: string; loginUrl?: string; reason?: "timeout" | "aborted" | "page_closed" };
 }
 ```
 
@@ -80,6 +80,15 @@ interface SocketResponse {
   - 参数：`{ commandPath: string, params: Record<string, string>, cwd?: string, command: { domain: string, action: string, secrets?: { required?: string[], optional?: string[] } } }`
   - `command` 仅携带 domain、action 与 secrets 声明等非敏感元数据；凭据值、密码库内容与解锁材料不经过 IPC
   - 成功返回：协议层包装为 `{ success: true, data: unknown }`，客户端解包后返回 `data`
+  - 出队后启动总执行 deadline，覆盖浏览器连接、页面获取、模块加载、handler 与有界清理；排队时间不计入该 deadline。客户端 socket 兜底超时为 25 分钟；正常执行时该 deadline 先触发并返回结构化 `COMMAND_TIMEOUT`。同域排队只计入 socket 兜底，排队过久时仍可能先收到 `SOCKET_TIMEOUT`
+  - 同 domain 的 `login` 与 `logout` 使用 `auth-write:<domain>` 串行；不同 domain 与普通命令不受该锁影响
+- `cancel`：协作取消同一连接上的 run 请求
+  - 参数：`{ requestId: number }`，只能取消本连接上仍在活跃的 run
+  - 返回 `{ cancelled: boolean }`；未知或已完成的请求返回 `cancelled: false`，不影响其他请求
+  - 连接保持打开，原 run 响应仍会返回；cancel 确认与原 run 响应使用不同请求 ID
+  - 未结算的 `login --wait` 返回 `MANUAL_LOGIN_REQUIRED` 与 `reason: "aborted"`，其他协作取消返回 `COMMAND_CANCELLED`
+  - socket 关闭独立触发断连通道：尚未取消的 run 以 `CLIENT_DISCONNECTED` 终止并进入有界清理；已记录协作取消时保留首个取消原因
+  - 同一连接上活跃 run 的请求 ID 重复会被拒绝
 - `health`：查询 daemon 健康状态，无需参数
 - `stop`：请求优雅关闭，返回 `{ shuttingDown: true }`，无需参数
 
@@ -143,6 +152,8 @@ daemon 内部通过 browser-manager 维护单一浏览器 CDP 连接（`chromium
 3. 通过动态 `import()` 加载用户命令模块，在 Node.js 进程中执行其默认导出函数，通过 Playwright API 操控页面
 4. 正常完成后将页面导航至 `about:blank` 并放回池中；页面异常、已关闭或页面池已满时直接关闭
 
+被协作取消或超时中断的执行不把页面放回池中，而是在有界清理时间内直接关闭。
+
 页面在单次命令执行期间不会被其他命令共享。页面池最多保留与最大并发会话数相同数量的空闲页面；内存达到 warning 阈值时会清空空闲页面池。
 
 命令模块按文件修改时间（mtime）缓存。文件未修改时复用已加载模块；文件修改后使用 `?t=${mtime}` 重新加载，避免每次执行都在 Node.js ESM loader 中产生新的模块记录。
@@ -178,8 +189,8 @@ browser 执行请求除命令路径与参数外，还携带 `command: { domain, 
 
 执行策略：
 
-- action 为 `login` 的页签视为认证专用页签：无论成功、抛错、超时还是客户端断连，均直接关闭，不回到页面池；普通命令继续复用页面池。
-- 同一 domain 的 `login` 串行执行；不同 domain 的 login 与普通命令按现有限流规则并发。排队请求计入 active session 容量，并在出队后、获取页面前重新检查页面数上限。
+- action 为 `login` 或 `logout` 的页签视为认证专用页签：无论成功、抛错、超时、协作取消还是客户端断连，均直接关闭，不回到页面池；普通命令继续复用页面池。
+- 同一 domain 的 `login` 与 `logout` 共用 `auth-write:<domain>` 锁串行执行；不同 domain 与普通命令按现有限流规则并发。排队请求计入 active session 容量，并在出队后、获取页面前重新检查页面数上限。
 
 出口脱敏：
 
@@ -225,14 +236,18 @@ browser 执行请求除命令路径与参数外，还携带 `command: { domain, 
 | 错误码 | 场景 |
 |--------|------|
 | `INVALID_PARAMS` | 请求参数缺失或格式错误 |
+| `INVALID_REQUEST_ID` | run 请求缺少数字 id |
 | `UNKNOWN_METHOD` | 请求了不存在的 IPC 方法 |
 | `PARSE_ERROR` | 收到的不是合法 JSON |
 | `INTERNAL_ERROR` | socket server 内部处理异常 |
 | `DAEMON_BUSY` | 并发会话数达到上限 |
 | `DAEMON_PAGE_LIMIT` | 总页面数达到上限 |
-| `DAEMON_RESTARTING` | daemon 处于 restartPending  drain 状态 |
+| `DAEMON_RESTARTING` | daemon 处于 restartPending drain 状态 |
 | `COMMAND_TIMEOUT` | 命令执行超时（20 分钟） |
 | `CLIENT_DISCONNECTED` | 命令完成前客户端 socket 已关闭；通常只记录在 daemon 日志中 |
+| `COMMAND_CANCELLED` | 非 `login --wait` 的 run 被调用方通过 `cancel` 协作取消 |
+| `MANUAL_LOGIN_REQUIRED` | 人工等待未完成；附带 `loginUrl` / `reason` |
+| `DUPLICATE_REQUEST_ID` | 同一连接上活跃 run 的请求 ID 重复 |
 | `BROWSER_ATTACH_REQUIRED` | 需要附加到现有 CDP 会话 |
 
 ### 客户端与通信层
@@ -241,7 +256,7 @@ browser 执行请求除命令路径与参数外，还携带 `command: { domain, 
 |--------|------|
 | `DAEMON_START_FAILED` | daemon 启动失败 |
 | `DAEMON_UNREACHABLE` | daemon 已启动但无法连接 |
-| `SOCKET_TIMEOUT` | 客户端 socket 请求超时（20 分钟，与命令执行超时一致） |
+| `SOCKET_TIMEOUT` | 客户端 socket 通信兜底超时（25 分钟，长于 daemon 执行预算；同域排队时间计入其中） |
 
 ---
 

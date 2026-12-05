@@ -25,7 +25,7 @@
     },
     {
       "name": "limit",
-      "type": "integer",
+      "type": "string",
       "required": false,
       "default": "20",
       "description": "Maximum Spaces to return (a plain positive integer, 1-100, default 20). Non-integer strings such as 1.5/1e3/2abc are rejected. (返回条数上限，纯正整数 1-100，默认 20。非法字符串一律报错。)"

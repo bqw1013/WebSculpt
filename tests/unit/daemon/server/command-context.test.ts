@@ -1,3 +1,4 @@
+import type { Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { createCommandContext } from "../../../../src/daemon/server/executor/command-context.js";
 import { createSecretRedactor } from "../../../../src/infra/secrets/redaction.js";
@@ -22,16 +23,18 @@ function fakeService(readDomain: SecretsService["readDomain"]): SecretsService {
 function setup(secrets: SecretsDeclaration | undefined, readDomain: SecretsService["readDomain"]) {
 	const redactor = createSecretRedactor();
 	const createService = vi.fn().mockResolvedValue(fakeService(readDomain));
-	const ctx = createCommandContext({ domain: "example.com", secrets, redactor, createService });
+	const page = {} as Page;
+	const ctx = createCommandContext({ domain: "example.com", secrets, redactor, createService, page });
 	return { ctx, redactor, createService };
 }
 
 describe("createCommandContext", () => {
-	it("returns an empty context when no secrets are declared", () => {
+	it("always provides wait and storage helpers and omits secrets without a declaration", () => {
 		const { ctx, createService } = setup(undefined, vi.fn());
 
-		expect(ctx).toEqual({});
 		expect(ctx.secrets).toBeUndefined();
+		expect(typeof ctx.waitUntil).toBe("function");
+		expect(typeof ctx.clearDomainStorage).toBe("function");
 		expect(createService).not.toHaveBeenCalled();
 	});
 

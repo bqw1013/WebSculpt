@@ -206,14 +206,30 @@ function validateL1Structure(
 					seenNames.add(p.name);
 				}
 
-				if (p.default !== undefined) {
-					const t = typeof p.default;
-					if (t !== "string" && t !== "number" && t !== "boolean") {
+				if (p.default !== undefined || p.type !== undefined) {
+					if (p.type !== undefined && p.type !== "string" && p.type !== "boolean") {
 						addError(
 							details,
-							"INVALID_PARAM_DEFAULT",
-							`Parameter "${p.name ?? `"index ${i}`}" default must be a string, number, or boolean`,
+							"INVALID_PARAM_TYPE",
+							`Parameter "${p.name ?? `"index ${i}`}" type must be "string" or "boolean"`,
 						);
+					} else if (p.default !== undefined) {
+						const defaultType = typeof p.default;
+						if (p.type === "boolean") {
+							if (defaultType !== "boolean") {
+								addError(
+									details,
+									"INVALID_PARAM_DEFAULT",
+									`Parameter "${p.name ?? `"index ${i}`}" boolean default must be a boolean`,
+								);
+							}
+						} else if (defaultType !== "string" && defaultType !== "number" && defaultType !== "boolean") {
+							addError(
+								details,
+								"INVALID_PARAM_DEFAULT",
+								`Parameter "${p.name ?? `"index ${i}`}" default must be a string, number, or boolean`,
+							);
+						}
 					}
 				}
 			}

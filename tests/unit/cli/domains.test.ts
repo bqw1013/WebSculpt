@@ -1,0 +1,161 @@
+import { Command } from "commander";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CommandParameter } from "../../../src/types/index.js";
+
+vi.mock("../../../src/cli/engine/scope.js", () => ({
+	listScopedCommands: vi.fn(),
+}));
+
+vi.mock("../../../src/cli/engine/execution/orchestrator.js", () => ({
+	executeCommand: vi.fn(),
+}));
+
+vi.mock("../../../src/cli/output/formatters.js", () => ({
+	printJson: vi.fn(),
+}));
+
+import { registerDomainCommands } from "../../../src/cli/domains.js";
+import type { ResolvedCommand } from "../../../src/cli/engine/contract.js";
+import { executeCommand } from "../../../src/cli/engine/execution/orchestrator.js";
+import { listScopedCommands } from "../../../src/cli/engine/scope.js";
+import { printJson } from "../../../src/cli/output/formatters.js";
+
+function resolved(parameters: CommandParameter[]): ResolvedCommand {
+	return {
+		manifest: {
+			id: "demo-login",
+			domain: "demo",
+			action: "login",
+			description: "Demo login",
+			runtime: "browser",
+			parameters,
+			requiresBrowser: true,
+		},
+		commandPath: "/tmp/demo.js",
+		source: "user",
+		runtime: "browser",
+	};
+}
+
+function failure(error: Record<string, unknown>) {
+	return {
+		success: false as const,
+		command: "demo/login",
+		error: { code: "COMMAND_EXECUTION_ERROR", message: "failed", ...error },
+		meta: { duration: 1, finishedAt: "2026-01-01T00:00:00.000Z" },
+	};
+}
+
+function buildProgram(parameters: CommandParameter[]): Command {
+	vi.mocked(listScopedCommands).mockReturnValue([resolved(parameters)]);
+	const program = new Command();
+	program.option("-f, --format <format>", "Output format", "human");
+	registerDomainCommands(program);
+	return program;
+}
+
+describe("registerDomainCommands boolean parameters", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(executeCommand).mockResolvedValue({
+			success: true,
+			command: "demo/login",
+			data: { loggedIn: true },
+			meta: { duration: 1, finishedAt: "2026-01-01T00:00:00.000Z" },
+		} as never);
+	});
+
+	afterEach(() => {
+		process.exitCode = undefined;
+	});
+
+	it('accepts a boolean flag without a value and passes "true"', async () => {
+		const program = buildProgram([{ name: "wait", type: "boolean" }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login", "--wait"]);
+
+		expect(executeCommand).toHaveBeenCalledWith(expect.anything(), { wait: "true" });
+	});
+
+	it("leaves an omitted boolean without a default for request building", async () => {
+		const program = buildProgram([{ name: "wait", type: "boolean" }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login"]);
+
+		expect(executeCommand).toHaveBeenCalledWith(expect.anything(), {});
+	});
+
+	it("honors a boolean default when the flag is omitted", async () => {
+		const program = buildProgram([{ name: "wait", type: "boolean", default: true }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login"]);
+
+		expect(executeCommand).toHaveBeenCalledWith(expect.anything(), { wait: "true" });
+	});
+
+	it("does not coerce a legacy string boolean default to true", async () => {
+		const program = buildProgram([{ name: "wait", type: "boolean", default: "false" }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login"]);
+
+		expect(executeCommand).toHaveBeenCalledWith(expect.anything(), { wait: "false" });
+	});
+
+	it("keeps undeclared types as value options with defaults", async () => {
+		const program = buildProgram([{ name: "mode", default: true }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login", "--mode", "false"]);
+
+		expect(executeCommand).toHaveBeenCalledWith(expect.anything(), { mode: "false" });
+	});
+
+	it("passes string parameters only when present", async () => {
+		const program = buildProgram([{ name: "title" }, { name: "wait", type: "boolean" }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login", "--title", "Draft"]);
+
+		expect(executeCommand).toHaveBeenCalledWith(expect.anything(), { title: "Draft" });
+	});
+});
+
+describe("registerDomainCommands output", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		process.exitCode = undefined;
+	});
+
+	it("sets exit code 130 for an aborted manual login", async () => {
+		vi.mocked(executeCommand).mockResolvedValue(
+			failure({ code: "MANUAL_LOGIN_REQUIRED", message: "pending", reason: "aborted" }) as never,
+		);
+		const program = buildProgram([{ name: "wait", type: "boolean" }]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login", "--wait"]);
+
+		expect(printJson).toHaveBeenCalled();
+		expect(process.exitCode).toBe(130);
+	});
+
+	it("prints reason and loginUrl in human mode", async () => {
+		vi.mocked(executeCommand).mockResolvedValue(
+			failure({
+				code: "MANUAL_LOGIN_REQUIRED",
+				message: "pending",
+				reason: "timeout",
+				loginUrl: "https://example.com/login",
+			}) as never,
+		);
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		const program = buildProgram([{ name: "wait", type: "boolean" }]);
+
+		await program.parseAsync(["node", "websculpt", "-f", "human", "demo", "login"]);
+
+		expect(consoleError).toHaveBeenCalledWith("MANUAL_LOGIN_REQUIRED: pending");
+		expect(consoleError).toHaveBeenCalledWith("Reason: timeout");
+		expect(consoleError).toHaveBeenCalledWith("Login URL: https://example.com/login");
+		consoleError.mockRestore();
+	});
+});

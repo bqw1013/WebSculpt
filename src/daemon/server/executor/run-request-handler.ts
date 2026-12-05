@@ -9,6 +9,7 @@ import { DAEMON_LIMITS } from "../config/limits.js";
 import { logEvent } from "../observability/logger.js";
 import { recordExecutionEnd, recordExecutionStart } from "../observability/metrics.js";
 import { getOpenPageCount } from "./browser-manager.js";
+import { type ExecutionCancellation, ExecutionInterrupted, interruptionError } from "./execution-cancellation.js";
 import { resolveBrowserExecutionPolicy } from "./execution-policy.js";
 import { executeCommand } from "./executor.js";
 import { createKeyedQueue } from "./keyed-queue.js";
@@ -47,7 +48,7 @@ export interface RunRequestHandlerOptions {
 	onRestartDrain?: () => void;
 }
 
-// Shared across connections so a per-domain login lock spans the whole daemon.
+// Shared across connections so the per-domain auth-write lock spans the whole daemon.
 const executionQueue = createKeyedQueue({ checkCapacity: assertPageCapacity });
 
 function pageCapacityReached(): boolean {
@@ -76,16 +77,17 @@ function errorResponse(requestId: number, code: string, message: string): Socket
  * Handles a single `run` request: validates metadata, enforces capacity and
  * restart rules, then executes the command under the keyed scheduling queue.
  *
- * The queue key comes from the execution policy, so only same-domain login
- * commands serialize. Capacity is re-checked after dequeue, before any page is
- * acquired.
+ * The queue key comes from the execution policy, so only same-domain
+ * authentication writes serialize. Capacity is re-checked after dequeue,
+ * before any page is acquired. Cancellation that lands while queued is mapped
+ * here; the executor maps cancellation after dequeue.
  */
 export async function handleRunRequest(
 	req: SocketRequest,
 	options: RunRequestHandlerOptions,
 	drainState: RunDrainState,
 	requestId: number,
-	signal: AbortSignal,
+	cancellation: ExecutionCancellation,
 ): Promise<SocketResponse> {
 	let request: BrowserCommandRequest;
 	try {
@@ -117,14 +119,18 @@ export async function handleRunRequest(
 	let executionSuccess = false;
 	try {
 		const policy = resolveBrowserExecutionPolicy(request.command);
-		const data = await executionQueue.run(policy.serializationKey, signal, () => executeCommand(request, signal));
+		const data = await executionQueue.run(policy.serializationKey, cancellation, () =>
+			executeCommand(request, cancellation),
+		);
 		executionSuccess = true;
 		logEvent("INFO", "req_end", { method: "run", duration_ms: Date.now() - startTime, success: true });
 		return { id: requestId, result: { success: true, data } };
 	} catch (error) {
 		// The executor redacts secrets before throwing, so the normalized payload
-		// is safe to log and send.
-		const payload = normalizeCommandError(error);
+		// is safe to log and send. Interruptions raised before the executor owns
+		// the run, such as while queued, are converted here.
+		const mapped = error instanceof ExecutionInterrupted ? interruptionError(error, request) : error;
+		const payload = normalizeCommandError(mapped);
 		logEvent("ERROR", "req_error", { method: "run", error_code: payload.code, error_message: payload.message });
 		logEvent("INFO", "req_end", { method: "run", duration_ms: Date.now() - startTime, success: false });
 		return { id: requestId, error: payload };

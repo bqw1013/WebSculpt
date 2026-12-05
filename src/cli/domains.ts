@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import type { CommandErrorPayload } from "../infra/command-error.js";
 import type { CommandParameter, CommandRuntime } from "../types/index.js";
 import type { ResolvedCommand } from "./engine/contract.js";
 import { executeCommand } from "./engine/execution/orchestrator.js";
@@ -33,19 +34,53 @@ function deduplicateActions(commands: ResolvedCommand[]): Map<string, ResolvedCo
 	return actionMap;
 }
 
-/** Collects only the arguments declared in the manifest parameters. */
+/**
+ * Collects the manifest-declared options into string arguments.
+ *
+ * Only values present on the Commander options object are copied; declared
+ * defaults were already registered on the option. The only value filled in at
+ * request build time is the implicit `"false"` of an omitted boolean flag.
+ */
 function collectArgs(
-	options: Record<string, string | undefined>,
+	options: Record<string, string | boolean | undefined>,
 	parameters: CommandParameter[] | undefined,
 ): Record<string, string> {
 	const args: Record<string, string> = {};
 	for (const param of parameters || []) {
 		const value = options[param.name];
 		if (value !== undefined) {
-			args[param.name] = value;
+			args[param.name] = String(value);
 		}
 	}
 	return args;
+}
+
+/** Registers one manifest parameter as the corresponding CLI option. */
+function registerParameter(actionCmd: Command, param: CommandParameter): void {
+	const option =
+		param.type === "boolean"
+			? actionCmd.createOption(`--${param.name}`, param.description)
+			: actionCmd.createOption(`--${param.name} <value>`, param.description);
+	if (param.required) {
+		option.makeOptionMandatory();
+	}
+	if (param.default !== undefined) {
+		// Cached manifests may store a boolean default as a string, so compare
+		// stringified values to keep the same effective value as request building.
+		option.default(param.type === "boolean" ? String(param.default) === "true" : String(param.default));
+	}
+	actionCmd.addOption(option);
+}
+
+/** Prints a failed domain command with any safe structured fields. */
+function renderCommandFailure(error: CommandErrorPayload): void {
+	console.error(`${error.code}: ${error.message}`);
+	if (error.reason !== undefined) {
+		console.error(`Reason: ${error.reason}`);
+	}
+	if (error.loginUrl !== undefined) {
+		console.error(`Login URL: ${error.loginUrl}`);
+	}
 }
 
 /** Resolves the effective output format. Domain commands default to JSON unless the user explicitly passes --format. */
@@ -105,24 +140,24 @@ export function registerDomainCommands(program: Command): void {
 			const actionCmd = domainCmd.command(action).description(description);
 
 			for (const param of parameters || []) {
-				const flags = `--${param.name} <value>`;
-				const option = actionCmd.createOption(flags, param.description);
-				if (param.required) {
-					option.makeOptionMandatory();
-				}
-				if (param.default !== undefined) {
-					option.default(String(param.default));
-				}
-				actionCmd.addOption(option);
+				registerParameter(actionCmd, param);
 			}
 
-			actionCmd.action(async (options: Record<string, string | undefined>) => {
+			actionCmd.action(async (options: Record<string, string | boolean | undefined>) => {
 				const args = collectArgs(options, parameters);
 				const result = await executeCommand(command, args);
 				const effectiveFormat = resolveEffectiveFormat(program);
 
-				if (!result.success && effectiveFormat === "human") {
-					console.error(`${result.error.code}: ${result.error.message}`);
+				if (!result.success) {
+					if (effectiveFormat === "human") {
+						renderCommandFailure(result.error);
+					} else {
+						printJson(result);
+					}
+					if (result.error.code === "MANUAL_LOGIN_REQUIRED" && result.error.reason === "aborted") {
+						// 128 + SIGINT: conventional exit status for an interrupted wait.
+						process.exitCode = 130;
+					}
 				} else {
 					printJson(result);
 				}

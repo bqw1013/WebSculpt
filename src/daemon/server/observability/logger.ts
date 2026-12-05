@@ -12,7 +12,8 @@ export type LogEvent =
 	| "req_error"
 	| "browser_connect"
 	| "browser_disconnect"
-	| "mem_high";
+	| "mem_high"
+	| "command_cleanup_failed";
 
 interface LogEntry {
 	time: string;

@@ -1,7 +1,7 @@
 # WebSculpt 认证实现设计决策
 
 ::: info 文档状态
-本文记录认证与凭据能力的已拍板实现决策。`secrets` 配置、KeePassXC 读取、`secret list/check`、`ctx.secrets.get()`、账密自动登录与出口脱敏已实现；人工登录等待（`--wait`）、`ctx.clearDomainStorage()` 与 `logout` 仍属后续变更。面向用户和 AI Agent 的命令契约见 [`Auth.md`](./Auth.md)；本文面向实现者，解释决策背景、运行时边界和关键场景选择。
+本文记录认证与凭据能力的已拍板实现决策。账密自动登录、人工登录等待（`--wait`）、`ctx.clearDomainStorage()`、`logout`、双通道取消与会话生命周期均已实现；真实浏览器存储清理与受控站点验收记录见 7.10、7.11，真实终端 `Ctrl+C` 整链路验收仍待用户在交互式终端完成（7.12）。面向用户和 AI Agent 的命令契约见 [`Auth.md`](./Auth.md)；本文面向实现者，解释决策背景、运行时边界和关键场景选择。
 :::
 
 ## 1. 目标与非目标
@@ -162,9 +162,16 @@ CLI ──不含凭据的本地 IPC──► daemon
 - 扫码成功、超时、用户取消和手动关闭页签均结束等待。
 - 登录专用页签在所有退出路径直接关闭，不回到普通页面池。
 - 同一 domain 的 `login` 与 `logout` 串行执行；`auth-status` 保持只读。
-- 第一次 `Ctrl+C` 执行有序取消：停止等待、回收页签，并返回 `MANUAL_LOGIN_REQUIRED`、`reason: "aborted"`。
-- 有序取消的 CLI 进程退出码为 `130`；第二次 `Ctrl+C` 允许立即强制退出。
+- 第一次 `Ctrl+C` 执行协作取消：停止等待、回收页签，并返回 `MANUAL_LOGIN_REQUIRED`、`reason: "aborted"`。
+- 协作取消的 CLI 进程退出码为 `130`；第二次 `Ctrl+C` 允许立即强制退出。
 - 超时和手动关页分别使用 `reason: "timeout"`、`reason: "page_closed"`。
+
+实现补充（2026-12-05）：
+
+- `wait` 是 manifest 中 `type: "boolean"` 的无值参数；省略时进入 handler 的值为 `"false"`。
+- executor 按 queued、preparing、handler、cleanup、settled 记录取消阶段。协作取消与断连使用独立通道，统一映射为 `MANUAL_LOGIN_REQUIRED`（aborted）/ `COMMAND_CANCELLED` / `CLIENT_DISCONNECTED`；已结算的业务异常不会被 signal 状态覆盖。
+- 第一次 `Ctrl+C` 在同一连接上发送 `cancel` 并继续等待结构化结果；显式取消后，客户端不再向新 daemon 重放请求，daemon 的 stale-connection 重试也会停止。第二次 `Ctrl+C` 直接以 130 退出，socket 断开触发 daemon 的断连通道。
+- 认证页关闭使用 5 秒上限与剩余总 deadline 的较小值；close 拒绝或挂起会返回清理错误或记录脱敏日志，但不会无限持有 active session 与同域锁。
 
 ### D08：`logout` 以登录态失效为目标
 
@@ -177,6 +184,13 @@ CLI ──不含凭据的本地 IPC──► daemon
 - 不承诺清除用户所有既有页签中的全部 sessionStorage，不把 `logout` 描述为绝对数据擦除。
 - Cookie domain 与 storage origin 在实现中分别处理，不能假设二者是同一种匹配规则。
 - YouTube 等共享主账号的平台不得登出或清理 Google 等共享会话。
+
+实现补充（2026-12-05）：
+
+- Cookie 按传入 domain 字符串精确清理；host-only `github.com` 与 `.github.com` 是两个独立目标，不做去点合并或后缀匹配。
+- localStorage 使用 **page-level** CDP session 的 `Storage.clearDataForOrigin`，`storageTypes` 仅传 `local_storage`。Chrome 158 实测 browser-level session 对该命令返回 `Internal error`，因此采用 page-level session（见 7.10）。
+- sessionStorage 在同一个 `page.evaluate` 任务中检查 `location.protocol` 与 `location.hostname` 后清理；导航到对照站不会误清。
+- `login` 与 `logout` 共用 `auth-write:<domain>` 队列 key；普通命令与不同 domain 不进入该锁。
 
 ### D09：严格配置与统一路径
 
@@ -233,7 +247,7 @@ CLI ──不含凭据的本地 IPC──► daemon
 | `secret list/check` | **是** | CLI 进程直接调用 adapter，不经过浏览器 daemon |
 | 修改 `secrets` 配置 | 下一次需要时生效 | 不要求重启 daemon |
 | 业务命令返回 `AUTH_REQUIRED` | 否 | 等待调用者显式执行 `login` |
-| `--wait` 中第一次 `Ctrl+C` | 否 | 有序取消，`reason: "aborted"`，退出码 130 |
+| `--wait` 中第一次 `Ctrl+C` | 否 | 协作取消，`reason: "aborted"`，退出码 130 |
 
 ## 6. KeePassXC 子进程约束
 
@@ -361,6 +375,39 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 
 边界：HN 不支持 TOTP，因此本次只覆盖真实站点的账密路径，真实站点 TOTP 仍未验证。环境还暴露出监听地址问题：使用 `--remote-debugging-port=9222` 启动的 Chrome 158 实例可能只监听 `[::1]:9222`，而 daemon 使用 `127.0.0.1:9222`；在快捷方式中补充 `--remote-debugging-address=127.0.0.1` 后恢复正常。
 
+### 7.10 真实浏览器存储清理探针（2026-12-05）
+
+脚本：`node tests/e2e/manual/run-auth-storage-probe.mjs`。环境：Windows 11、Chrome 158.0.8127.108（复用 9222），受控主机 `target.localhost` 与 `control.localhost` 均解析到回环地址。结果：14 项检查全部通过。
+
+- host-only Cookie 的 domain 为 `target.localhost`，`Domain=target.localhost` 的 Cookie 为 `.target.localhost`；按裸域清理只移除 host-only Cookie，按前导点域清理只移除 domain Cookie。
+- browser-level CDP session 调用 `Storage.clearDataForOrigin(origin, "local_storage")` 返回 `Internal error`；改用 page-level CDP session 后成功清空 localStorage。
+- `local_storage` 清理在本版本还会清空当前页同 origin 的 sessionStorage；页面级清理仍按设计保留，额外清空当前页 sessionStorage 不违背边界。
+- 同一 `page.evaluate` 任务中检查协议与 hostname 后清理 sessionStorage：匹配页被清空；导航到对照站后同一守卫返回 false，对照站 sessionStorage 保留。
+- CDP session 在 finally 中 detach 成功。
+
+边界：未在真实 HTTPS origin 上预置 localStorage（受控页为 HTTP，通过“当前页 origin”分支覆盖）；规范 HTTPS origin 的构造由单元测试覆盖。其他 Chrome 版本可能支持 browser-level session，当前实现不依赖该行为。
+
+### 7.11 受控人工登录与 logout 验收（2026-12-05）
+
+脚本：`node tests/e2e/manual/run-auth-lifecycle-acceptance.mjs`。真实链路为编译后的 `node dist/cli/index.js → daemon → browser handler`，受控站点使用 `target.localhost`、`control.localhost`、`idp.localhost` 三个独立 Cookie 域。结果：42 项检查全部通过。
+
+- 默认立即返回：`login` 返回 `MANUAL_LOGIN_REQUIRED` 与 `loginUrl`，登录页签关闭。
+- 等待成功：`login --wait` 保持登录页，模拟扫码完成后返回 `loggedIn: true`，页签关闭。
+- 超时与手动关页：分别返回 `reason: "timeout"` 与 `"page_closed"`，均无残留页签。
+- 直接断连：强制结束等待中的 CLI 后，daemon 有界回收页签，随后普通命令仍可执行（会话与同域锁已释放）。
+- `auth-status` 检测异常返回错误，不误判为 `loggedIn: false`。
+- 同域 `login` / `logout` 串行：登录等待期间 logout 未到达服务端；登录结算后 logout 恰好执行一次。
+- `logout`：服务端旧会话凭据重放被拒绝；对照平台与共享 IdP 旧会话仍被接受；目标 host-only 与 domain Cookie、当前页 localStorage/sessionStorage 全部清除；重复 logout 幂等且不重复调用服务端；无效存储目标返回错误；不可拆分共享账号不返回虚假成功；0 残留页签。
+- 全流程不读取 KeePassXC（命令未声明 `secrets`）。
+
+边界：扫码通过 CDP 注入受控站点 Cookie 模拟，不是真实第三方平台；仅覆盖 Windows + Chrome 158；不包含真实终端 `Ctrl+C`。
+
+### 7.12 真实终端双段 Ctrl+C（待用户执行）
+
+脚本 `tests/e2e/manual/run-sigint-probe.mjs` 通过 `Start-Process` 为临时子进程创建控制台，并尝试 `AttachConsole` + `GenerateConsoleCtrlEvent`。在本次托管会话中 API 返回成功，但父子进程均未收到控制台事件（无真实交互式控制台），因此该探针无法在本环境给出结论。
+
+真实终端中 `login --wait` 的第一次/第二次 `Ctrl+C` 整链路验收（结构化 `aborted`、退出码 130、强制退出、daemon 页签/会话/队列锁回收）仍由用户在交互式 Windows 终端执行；不得用 `process.emit("SIGINT")` 的单元结果替代该验收。
+
 ## 8. 未覆盖与后续验证事项
 
 以下事项不属于本次变更的已交付范围，或仍需后续环境验证：
@@ -371,8 +418,8 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 4. KeePassXC 图形界面按用户文档创建空主密码 + keyfile 数据库的实际流程（已由 7.8 覆盖）。
 5. Windows 锁屏时，现有 Chrome / CDP 能否完成受控登录页的填写、提交和状态检测（已由 7.7 覆盖）。
 6. 一个代表性真实网站的账密 + TOTP 登录，确认风控分支和平台命令维护成本（账密部分已由 7.9 在 Hacker News 覆盖；Hacker News 不支持 TOTP，真实站点 TOTP 仍未覆盖）。
-7. Cookie、localStorage、sessionStorage 的实际清理能力与 `logout` 验收口径的一致性。
-8. CLI `Ctrl+C`、socket 断连、daemon 页签回收之间的端到端取消行为。
+7. Cookie、localStorage、sessionStorage 的实际清理能力与 `logout` 验收口径的一致性（已由 7.10、7.11 覆盖；规范 HTTPS origin 与真实第三方平台仍未覆盖）。
+8. CLI `Ctrl+C`、socket 断连、daemon 页签回收之间的端到端取消行为（断连与协作取消已由 7.11 的有界清理覆盖；真实终端双段 `Ctrl+C` 待 7.12 用户验收）。
 9. 关机重启、睡眠或休眠后，daemon 与浏览器连接的恢复行为。
 
 其中第 3 项已在本变更中按“先列表定位、后读值”落实；第 6 项的账密部分已由 7.9 覆盖，真实站点 TOTP 仍未覆盖。
@@ -392,9 +439,11 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 | macOS / Linux / 无桌面 Linux | 未覆盖 | 仅按跨平台代码约束实现，未实测 |
 | 受主密码保护的现有数据库 | 未支持 | 第一版仅支持 keyfile-only 解锁 |
 | 真实网站账密登录 | 已验证（2026-12-05，Hacker News） | 真实浏览器与真实账号：凭据登录成功，二次登录复用会话且不读库；全新 headless 环境触发 CAPTCHA，运行时不绕过；Hacker News 不支持 TOTP，真实站点 TOTP 仍未覆盖 |
-| 人工登录、`--wait`、`logout` | 后续变更 | 不属于本次变更范围 |
+| 人工登录、`--wait`、`logout` | 已验证（2026-12-05，受控站点） | 真实 CLI→daemon→browser 链路 42 项检查通过：立即返回、等待成功、超时、手动关页、断连清理、login/logout 串行、服务端撤销与旧凭据重放、Cookie/storage 清理、平台隔离、幂等 logout；真实终端 `Ctrl+C` 仍待用户验收（7.12） |
 
 ## 10. 实现变更拆分计划
+
+> 本节记录两个变更的拆分依据与验收划分；两者均已实现，状态与验证记录见 7.6–7.12。
 
 认证与凭据能力拆为两个串行的 OpenSpec 变更，按可独立验收的用户能力纵向划分，而不是按 CLI、daemon 等内部模块横向划分。变更一先打通账密自动登录，变更二再补齐人工登录与会话退出。
 
@@ -417,7 +466,7 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 
 - `ctx.waitUntil()` 和扫码登录的 `--wait`。
 - `MANUAL_LOGIN_REQUIRED` 的完整交互契约。
-- 等待期间的 Ctrl+C 有序取消。
+- 等待期间的 Ctrl+C 协作取消。
 - `ctx.clearDomainStorage()` 和完整 logout 生命周期。
 
 **独立验收**：
@@ -437,7 +486,7 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 
 - `ctx.waitUntil()` 与 `login --wait` 的成功、超时、页签关闭和取消语义。
 - `MANUAL_LOGIN_REQUIRED` 的 `loginUrl` / `reason` 白名单传递。
-- 第一次 Ctrl+C 有序取消并返回退出码 130，第二次 Ctrl+C 允许强制退出。
+- 第一次 Ctrl+C 协作取消并返回退出码 130，第二次 Ctrl+C 允许强制退出。
 - socket 断连后的 daemon 等待终止与页签回收。
 - 登录页在所有退出路径直接关闭，不回到普通页面池。
 - 同 domain 的 `login` 与 `logout` 串行。
@@ -450,4 +499,4 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 2. 不配置 KeePassXC 时，扫码、SSO 和 Magic Link 流程仍然可用。
 3. logout 后目标平台登录态失效，其他平台及共享主账号不受影响。
 
-变更二在代码上依赖变更一，但其功能验收不需要密码库，可独立验证人工登录和会话生命周期。两个变更不得并行实施；变更一验收完成后再开始变更二。
+变更二在代码上依赖变更一，但其功能验收不需要密码库，可独立验证人工登录和会话生命周期。两个变更按上述顺序实施。

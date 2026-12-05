@@ -369,3 +369,43 @@ describe("validateCommandSource", () => {
 		});
 	});
 });
+
+describe("parameter type validation", () => {
+	it("accepts a boolean parameter with a boolean default", () => {
+		const details = validateCommandSource(
+			makeInput({ manifest: { parameters: [{ name: "wait", type: "boolean", default: false }] } }),
+		);
+		expect(details.filter((d) => d.level === "error")).toHaveLength(0);
+	});
+
+	it("accepts a boolean parameter without a default", () => {
+		const details = validateCommandSource(
+			makeInput({ manifest: { parameters: [{ name: "wait", type: "boolean" }] } }),
+		);
+		expect(details.filter((d) => d.level === "error")).toHaveLength(0);
+	});
+
+	it("rejects an unsupported parameter type", () => {
+		const details = validateCommandSource(
+			makeInput({ manifest: { parameters: [{ name: "wait", type: "number" }] } }),
+		);
+		expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_PARAM_TYPE", level: "error" }));
+	});
+
+	it("rejects a non-boolean default on a boolean parameter", () => {
+		const details = validateCommandSource(
+			makeInput({ manifest: { parameters: [{ name: "wait", type: "boolean", default: "false" }] } }),
+		);
+		expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_PARAM_DEFAULT", level: "error" }));
+	});
+
+	it("keeps the existing default validation for parameters without a type", () => {
+		const valid = validateCommandSource(makeInput({ manifest: { parameters: [{ name: "mode", default: true }] } }));
+		expect(valid.filter((d) => d.level === "error")).toHaveLength(0);
+
+		const invalid = validateCommandSource(
+			makeInput({ manifest: { parameters: [{ name: "mode", default: { nested: true } }] } }),
+		);
+		expect(invalid).toContainEqual(expect.objectContaining({ code: "INVALID_PARAM_DEFAULT", level: "error" }));
+	});
+});

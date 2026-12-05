@@ -75,7 +75,7 @@ Extension commands can be created through two paths:
 |------|------|------|
 | `description` | `string` | Command purpose, required and cannot be an empty string |
 | `runtime` | `string` | `node` (default), `browser`, `shell`, `python` |
-| `parameters` | `array` | Parameter list, elements are `{ name, required?, default?, description? }` |
+| `parameters` | `array` | Parameter list, elements are `{ name, required?, default?, description?, type? }`. `type` accepts only `"string"` or `"boolean"`; when omitted, the value option `--name <value>` is preserved; `"boolean"` registers a valueless flag, and an omitted flag reaches the handler as `"false"`; other `type` values return `INVALID_PARAM_TYPE` |
 | `prerequisites` | `string[]` | Optional, command-specific prerequisite descriptions |
 | `requiresBrowser` | `boolean` | Whether a browser environment is required; must be `true` for `browser` runtime, must be `false` for other runtimes |
 | `authRequired` | `string` | Optional, whether the command requires login/authentication: `"required"`, `"not-required"`, `"unknown"` (default) |
@@ -90,6 +90,8 @@ Extension commands can be created through two paths:
 ### Extension commands
 
 Execution results are output in JSON by default, facilitating programmatic and AI consumption; both success and failure include structured fields (such as `success`, `data`, `error`, `code`, `meta`, etc.).
+
+A failure `error` keeps only the unified code, message, and allowlisted extension fields (such as `domain`/`field` for `SECRET_NOT_FOUND` and `loginUrl`/`reason` for `MANUAL_LOGIN_REQUIRED`). When `login --wait` is cooperatively cancelled by the first `Ctrl+C`, it returns `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"` and the process exit code is `130`; a run cancelled by the caller through the daemon `cancel` protocol returns `COMMAND_CANCELLED` (the CLI itself sends a cancel only for `login --wait`).
 
 ### Meta commands
 

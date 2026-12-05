@@ -4,14 +4,14 @@ Fetch a Hugging Face model's full metadata by repo id (e.g. `deepseek-ai/DeepSee
 
 ## Description
 
-Returns downloads, likes, pipeline task, library, tags (including license and arXiv), model card data, safetensors size, file list (siblings), Spaces using this model, and created/updated dates. Pass `--include_readme true` to also return the README text.
+Returns downloads, likes, pipeline task, library, tags (including license and arXiv), model card data, safetensors size, file list (siblings), Spaces using this model, and created/updated dates. Pass `--include_readme` to also return the README text.
 
 ## Parameters
 
 | Parameter | Required | Default | Description |
 |---|---|---|---|
 | `repo` | yes | — | Model repo as `org/name` (e.g. `deepseek-ai/DeepSeek-R1`) or full URL `https://huggingface.co/deepseek-ai/DeepSeek-R1`. (模型仓库标识：`org/name` 或完整 URL。) |
-| `include_readme` | no | `false` | Set to `true` to also return the model README text. README is fetched separately and may fail for gated/private models — in that case `readme` is `null` and `readmeError` carries the status/reason. (是否同时返回 README 全文；README 单独获取，gated/私有模型可能取不到。) |
+| `include_readme` | no | `false` | Pass `--include_readme` to also return the model README text. README is fetched separately and may fail for gated/private models — in that case `readme` is `null` and `readmeError` carries the status/reason. (加上该开关以同时返回 README 全文；README 单独获取，gated/私有模型可能取不到。) |
 
 ## Return Value
 
@@ -43,7 +43,7 @@ Returns downloads, likes, pipeline task, library, tags (including license and ar
 
 ```
 websculpt huggingface get-model --repo deepseek-ai/DeepSeek-R1
-websculpt huggingface get-model --repo https://huggingface.co/deepseek-ai/DeepSeek-R1 --include_readme true
+websculpt huggingface get-model --repo https://huggingface.co/deepseek-ai/DeepSeek-R1 --include_readme
 ```
 
 ## Common Error Codes
