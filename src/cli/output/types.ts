@@ -1,4 +1,4 @@
-import type { CommandParameter, ValidationDetail } from "../../types/index.js";
+import type { CommandParameter, SecretField, ValidationDetail } from "../../types/index.js";
 import type { CommandLibrarySnapshot } from "../meta/capture/lib/capture-io.js";
 import type { ArtifactState } from "../meta/capture/lib/capture-state.js";
 
@@ -12,6 +12,50 @@ export interface MetaCommandError {
 		code: string;
 		message: string;
 	};
+}
+
+/** Result shape for a successful `secret list`; values are never included. */
+export interface SecretListResult {
+	success: true;
+	backend: "keepassxc";
+	entries: Array<{
+		domain: string;
+		fields: SecretField[];
+	}>;
+}
+
+/** A single domain outcome from `secret check`. */
+export interface SecretCheckEntry {
+	domain: string;
+	status: "ok" | "missing";
+	code?: string;
+	missing?: SecretField[];
+}
+
+/** Result shape for a fully passing `secret check`. */
+export interface SecretCheckSuccess {
+	success: true;
+	backend: "keepassxc";
+	results: Array<{
+		domain: string;
+		status: "ok";
+	}>;
+}
+
+/**
+ * Result shape for a failed `secret check` or `secret list`.
+ * `backend` and `results` are present only when per-domain results are available.
+ */
+export interface SecretCheckFailure {
+	success: false;
+	backend?: "keepassxc";
+	error: {
+		code: string;
+		message: string;
+		domain?: string;
+		field?: SecretField;
+	};
+	results?: SecretCheckEntry[];
 }
 
 /** Result shape for a successful command creation. */
@@ -389,4 +433,7 @@ export type MetaCommandResult =
 	| ExploreAssessResult
 	| CommandExportResult
 	| CommandImportResult
+	| SecretListResult
+	| SecretCheckSuccess
+	| SecretCheckFailure
 	| MetaCommandError;

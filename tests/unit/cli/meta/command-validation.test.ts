@@ -193,6 +193,60 @@ describe("validateCommandSource", () => {
 			const details = validateCommandSource(makeInput({ manifest: { authRequired: true } }));
 			expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_AUTH_REQUIRED", level: "error" }));
 		});
+
+		describe("secrets declarations", () => {
+			const browserCode = "export default async (page) => { return {}; }";
+			const browserManifest = (secrets: unknown) => ({
+				manifest: { runtime: "browser", requiresBrowser: true, secrets },
+				code: browserCode,
+			});
+
+			it("passes for a valid browser secrets declaration", () => {
+				const details = validateCommandSource(
+					makeInput(browserManifest({ required: ["username", "password"], optional: ["totp"] })),
+				);
+				expect(details.filter((d) => d.level === "error")).toHaveLength(0);
+			});
+
+			it("errors when secrets is not an object", () => {
+				const details = validateCommandSource(makeInput(browserManifest(["password"])));
+				expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_SECRETS", level: "error" }));
+			});
+
+			it("errors when a secrets group is not an array", () => {
+				const details = validateCommandSource(makeInput(browserManifest({ required: "password" })));
+				expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_SECRETS", level: "error" }));
+			});
+
+			it("errors on non-string field elements", () => {
+				const details = validateCommandSource(makeInput(browserManifest({ required: ["password", 1] })));
+				expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_SECRETS", level: "error" }));
+			});
+
+			it("errors on unsupported secret fields", () => {
+				const details = validateCommandSource(makeInput(browserManifest({ required: ["apiKey"] })));
+				expect(details).toContainEqual(expect.objectContaining({ code: "INVALID_SECRET_FIELD", level: "error" }));
+			});
+
+			it("errors on duplicate fields within a group", () => {
+				const details = validateCommandSource(makeInput(browserManifest({ required: ["password", "password"] })));
+				expect(details).toContainEqual(expect.objectContaining({ code: "DUPLICATE_SECRET_FIELD", level: "error" }));
+			});
+
+			it("errors on a field repeated across required and optional", () => {
+				const details = validateCommandSource(
+					makeInput(browserManifest({ required: ["totp"], optional: ["totp"] })),
+				);
+				expect(details).toContainEqual(expect.objectContaining({ code: "DUPLICATE_SECRET_FIELD", level: "error" }));
+			});
+
+			it("errors on non-browser commands declaring secrets", () => {
+				const details = validateCommandSource(makeInput({ manifest: { secrets: { required: ["password"] } } }));
+				expect(details).toContainEqual(
+					expect.objectContaining({ code: "SECRETS_RUNTIME_MISMATCH", level: "error" }),
+				);
+			});
+		});
 	});
 
 	describe("L2 compliance validation", () => {

@@ -1,6 +1,18 @@
 /** Supported execution runtimes for a command entry. */
 export type CommandRuntime = "node" | "shell" | "python" | "browser";
 
+/** Credential fields that commands may declare and read through the secrets backend. */
+export const SECRET_FIELDS = ["username", "password", "totp"] as const;
+
+/** A single credential field supported by the secrets subsystem. */
+export type SecretField = (typeof SECRET_FIELDS)[number];
+
+/** Declares which credential fields a command requires or may optionally read. */
+export interface SecretsDeclaration {
+	required?: SecretField[];
+	optional?: SecretField[];
+}
+
 /** Defines a single parameter for an extension command. */
 export interface CommandParameter {
 	name: string;
@@ -24,6 +36,8 @@ export interface CommandManifest {
 	requiresBrowser: boolean;
 	/** Whether this command requires user authentication. */
 	authRequired?: "required" | "not-required" | "unknown";
+	/** Credential fields this command may read from the secrets backend. */
+	secrets?: SecretsDeclaration;
 }
 
 /** A single validation detail emitted by the layered validation system. */

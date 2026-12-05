@@ -84,7 +84,7 @@ describe("socket-server execution limits", () => {
 		const response = await sendRequest(socketPath, {
 			id: 1,
 			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {} },
+			params: { commandPath: "/tmp/test.js", params: {}, command: { domain: "test", action: "cmd" } },
 		});
 
 		const parsed = JSON.parse(response);
@@ -100,7 +100,7 @@ describe("socket-server execution limits", () => {
 				sendRequest(socketPath, {
 					id: i + 1,
 					method: "run",
-					params: { commandPath: "/tmp/test.js", params: {} },
+					params: { commandPath: "/tmp/test.js", params: {}, command: { domain: "test", action: "cmd" } },
 				}),
 			);
 		}
@@ -216,7 +216,7 @@ describe("socket-server drain mode", () => {
 		const response = await sendRequest(socketPath, {
 			id: 1,
 			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {} },
+			params: { commandPath: "/tmp/test.js", params: {}, command: { domain: "test", action: "cmd" } },
 		});
 
 		const parsed = JSON.parse(response);
@@ -240,7 +240,7 @@ describe("socket-server drain mode", () => {
 		const response = await sendRequest(`${socketPath}-normal`, {
 			id: 1,
 			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {} },
+			params: { commandPath: "/tmp/test.js", params: {}, command: { domain: "test", action: "cmd" } },
 		});
 
 		const parsed = JSON.parse(response);
@@ -270,7 +270,7 @@ describe("socket-server drain mode", () => {
 		const runPromise = sendRequest(drainSocketPath, {
 			id: 1,
 			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {} },
+			params: { commandPath: "/tmp/test.js", params: {}, command: { domain: "test", action: "cmd" } },
 		});
 
 		// Wait until the request has been accepted (executionCount increments)
@@ -288,7 +288,7 @@ describe("socket-server drain mode", () => {
 		const rejectResponse = await sendRequest(drainSocketPath, {
 			id: 2,
 			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {} },
+			params: { commandPath: "/tmp/test.js", params: {}, command: { domain: "test", action: "cmd" } },
 		});
 		const rejectParsed = JSON.parse(rejectResponse);
 		expect(rejectParsed.error?.code).toBe("DAEMON_RESTARTING");

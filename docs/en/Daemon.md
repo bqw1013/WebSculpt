@@ -77,7 +77,8 @@ interface SocketResponse {
 ### 3.3 Main Methods
 
 - `run`: Execute a command
-  - Parameters: `{ commandPath: string, params: Record<string, string> }`
+  - Parameters: `{ commandPath: string, params: Record<string, string>, cwd?: string, command: { domain: string, action: string, secrets?: { required?: string[], optional?: string[] } } }`
+  - `command` carries only non-sensitive metadata such as domain, action, and the secrets declaration; credential values, vault contents, and unlock material never cross IPC
   - On success: The protocol layer wraps the response as `{ success: true, data: unknown }`, and the client unpacks and returns `data`
 - `health`: Query daemon health status; no parameters required
 - `stop`: Request graceful shutdown; returns `{ shuttingDown: true }`; no parameters required
@@ -164,6 +165,26 @@ When limits are reached, the daemon does not queue requests but returns errors d
 - When a command exceeds the 20-minute execution timeout, the daemon closes its page, returns `COMMAND_TIMEOUT`, and then releases the session.
 - If the IPC client socket closes before a command completes, the daemon signals cancellation to requests still running on that socket and closes their pages. Playwright operations that depend on the page terminate as a result; session and page resources are released after the command handler unwinds.
 - The internal error code for this condition is `CLIENT_DISCONNECTED`. Because the client connection is already closed, this error normally appears only in daemon logs and cannot be returned over the original socket.
+
+### 4.5 Authenticated Execution and Credentials
+
+In addition to the command path and parameters, a browser execution request carries `command: { domain, action, secrets? }` metadata; credential values and vault contents never cross IPC between the CLI and daemon.
+
+When a command declares `secrets`, the daemon provides `ctx.secrets.get(field)` through the handler's optional fourth parameter `ctx`:
+
+- The credential configuration is read and the declared fields of the current domain are unlocked only on the first `get()`; repeated reads within one command reuse the cache or the in-flight read, and references are dropped after the command ends, so plaintext is never retained across commands.
+- Undeclared fields are rejected with `COMMAND_EXECUTION_ERROR` before the backend starts; a missing `optional` field returns `undefined`, and a missing `required` field returns `SECRET_NOT_FOUND`.
+- Commands that do not declare `secrets` do not receive `ctx.secrets`; existing three-parameter handlers are unaffected.
+
+Execution policy:
+
+- A page whose action is `login` is treated as an authentication-only tab: it is closed directly whether the command succeeds, throws, times out, or the client disconnects, and never returns to the page pool; ordinary commands keep reusing the page pool.
+- `login` commands for the same domain execute serially; `login` for different domains and ordinary commands run concurrently under the existing limits. Queued requests count toward active session capacity, and the page-count limit is re-checked after dequeue and before acquiring a page.
+
+Exit redaction:
+
+- Before command `data` and captured `error` leave the daemon, the `password` / `totp` values actually read in this execution are replaced with `***`; `username` is preserved as an account identifier.
+- Error extension fields follow an allowlist: `SECRET_NOT_FOUND` additionally keeps only `domain` / `field`; `SECRETS_UNAVAILABLE` carries a redacted diagnostic only in `message` and adds no extension fields; other errors default to only `code` / `message`.
 
 ---
 

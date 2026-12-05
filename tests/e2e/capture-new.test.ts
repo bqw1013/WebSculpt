@@ -190,6 +190,25 @@ describe("capture new", () => {
 		expect(payload.error?.code).toBe("RESERVED_DOMAIN");
 	});
 
+	it("rejects the reserved secret domain", async () => {
+		const { homeDir, workDir } = await createCaptureTestDirs(tempDirs);
+
+		const result = await runCaptureNew(homeDir, workDir, [
+			"secret-domain",
+			"--domain",
+			"secret",
+			"--action",
+			"sync",
+			"--runtime",
+			"node",
+		]);
+		const payload = parseJsonOutput<CaptureNewPayload>(result.stdout);
+
+		expect(result.exitCode).toBe(1);
+		expect(payload.success).toBe(false);
+		expect(payload.error?.code).toBe("RESERVED_DOMAIN");
+	});
+
 	it("rejects duplicate workspace names without force", async () => {
 		const { homeDir, workDir } = await createCaptureTestDirs(tempDirs);
 

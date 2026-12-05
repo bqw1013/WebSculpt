@@ -1,3 +1,4 @@
+import { type CommandErrorPayload, normalizeCommandError } from "../../../infra/command-error.js";
 import { appendLog } from "../../../infra/store.js";
 import type { ResolvedCommand } from "../contract.js";
 import { runCommand } from "./dispatcher.js";
@@ -22,7 +23,7 @@ export interface ExecutionSuccess {
 export interface ExecutionFailure {
 	success: false;
 	command: string;
-	error: { code: string; message: string };
+	error: CommandErrorPayload;
 	meta: ExecutionMeta;
 }
 
@@ -31,13 +32,6 @@ export type ExecutionResult = ExecutionSuccess | ExecutionFailure;
 
 function buildExecutionMeta(start: number): ExecutionMeta {
 	return { duration: Date.now() - start, finishedAt: new Date().toISOString() };
-}
-
-function toExecutionError(err: unknown): { code: string; message: string } {
-	const message = err instanceof Error ? err.message : String(err);
-	const code =
-		err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : "COMMAND_EXECUTION_ERROR";
-	return { code, message };
 }
 
 /**
@@ -57,7 +51,7 @@ export async function executeCommand(
 		const data = await runCommand(resolved.manifest, resolved.commandPath, args);
 		result = { success: true, command, data, meta: buildExecutionMeta(start) };
 	} catch (err: unknown) {
-		result = { success: false, command, error: toExecutionError(err), meta: buildExecutionMeta(start) };
+		result = { success: false, command, error: normalizeCommandError(err), meta: buildExecutionMeta(start) };
 	}
 
 	await appendLog({

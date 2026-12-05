@@ -1,4 +1,5 @@
 import { createConnection } from "node:net";
+import { createCommandError } from "../../infra/command-error.js";
 import { type SocketResponse, splitLines } from "./protocol.js";
 
 // Align with the daemon's command execution timeout so long-running commands
@@ -8,7 +9,7 @@ const REQUEST_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes
 /**
  * Sends a single JSON-RPC-style request to the daemon over its local socket.
  */
-export function sendRequest(socketPath: string, method: string, params: Record<string, unknown>): Promise<unknown> {
+export function sendRequest(socketPath: string, method: string, params: unknown): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		const socket = createConnection(socketPath);
 		let buffer = "";
@@ -45,9 +46,13 @@ export function sendRequest(socketPath: string, method: string, params: Record<s
 					socket.destroy();
 
 					if (response.error) {
-						const error = new Error(String(response.error.message));
-						(error as Error & { code: string }).code = response.error.code;
-						reject(error);
+						// Restore the same allowlisted location fields the daemon normalized.
+						reject(
+							createCommandError(response.error.code, response.error.message, {
+								domain: response.error.domain,
+								field: response.error.field,
+							}),
+						);
 					} else {
 						resolve(response.result);
 					}

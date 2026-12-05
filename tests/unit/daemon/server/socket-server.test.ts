@@ -37,7 +37,7 @@ vi.mock("../../../../src/daemon/server/executor/browser-manager.js", async () =>
 });
 
 import { executeCommand } from "../../../../src/daemon/server/executor/executor.js";
-import { createSocketServer } from "../../../../src/daemon/server/executor/socket-server.js";
+import { createSocketServer, getActiveSessions } from "../../../../src/daemon/server/executor/socket-server.js";
 
 async function createTestSocketPath(): Promise<string> {
 	if (process.platform === "win32") {
@@ -76,6 +76,19 @@ function sendRequest(socketPath: string, request: unknown): Promise<string> {
 	});
 }
 
+function runRequest(id: number, extra: Record<string, unknown> = {}) {
+	return {
+		id,
+		method: "run",
+		params: {
+			commandPath: "/tmp/test.js",
+			params: {},
+			command: { domain: "test", action: "cmd" },
+			...extra,
+		},
+	};
+}
+
 describe("socket-server page limit", () => {
 	let socketPath: string;
 	let server: ReturnType<typeof createSocketServer>;
@@ -108,6 +121,30 @@ describe("socket-server page limit", () => {
 	it("rejects run requests with DAEMON_PAGE_LIMIT when page count is at the limit", async () => {
 		mockPageCount = 50;
 
+		const response = await sendRequest(socketPath, runRequest(1));
+
+		const parsed = JSON.parse(response);
+		expect(parsed.error).toBeDefined();
+		expect(parsed.error.code).toBe("DAEMON_PAGE_LIMIT");
+	});
+
+	it("forwards request metadata to executeCommand", async () => {
+		await sendRequest(socketPath, runRequest(1, { cwd: "/home/user/project" }));
+
+		expect(executeCommand).toHaveBeenCalledWith(
+			{
+				commandPath: "/tmp/test.js",
+				params: {},
+				cwd: "/home/user/project",
+				command: { domain: "test", action: "cmd" },
+			},
+			expect.any(AbortSignal),
+		);
+	});
+
+	it("rejects run requests without command metadata as INVALID_PARAMS", async () => {
+		vi.mocked(executeCommand).mockClear();
+
 		const response = await sendRequest(socketPath, {
 			id: 1,
 			method: "run",
@@ -115,28 +152,25 @@ describe("socket-server page limit", () => {
 		});
 
 		const parsed = JSON.parse(response);
-		expect(parsed.error).toBeDefined();
-		expect(parsed.error.code).toBe("DAEMON_PAGE_LIMIT");
+		expect(parsed.error?.code).toBe("INVALID_PARAMS");
+		expect(executeCommand).not.toHaveBeenCalled();
 	});
 
-	it("forwards cwd from request params to executeCommand", async () => {
-		await sendRequest(socketPath, {
-			id: 1,
-			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {}, cwd: "/home/user/project" },
-		});
+	it("rejects invalid secrets declarations as INVALID_PARAMS", async () => {
+		const response = await sendRequest(
+			socketPath,
+			runRequest(1, { command: { domain: "test", action: "cmd", secrets: { required: ["nope"] } } }),
+		);
 
-		expect(executeCommand).toHaveBeenCalledWith("/tmp/test.js", {}, "/home/user/project", expect.any(AbortSignal));
+		const parsed = JSON.parse(response);
+		expect(parsed.error?.code).toBe("INVALID_PARAMS");
+		expect(executeCommand).not.toHaveBeenCalled();
 	});
 
 	it("accepts run requests when page count is below the limit", async () => {
 		mockPageCount = 49;
 
-		const response = await sendRequest(socketPath, {
-			id: 1,
-			method: "run",
-			params: { commandPath: "/tmp/test.js", params: {} },
-		});
+		const response = await sendRequest(socketPath, runRequest(1));
 
 		const parsed = JSON.parse(response);
 		expect(parsed.error).toBeUndefined();
@@ -145,7 +179,7 @@ describe("socket-server page limit", () => {
 
 	it("aborts a running command when its client disconnects", async () => {
 		const aborted = vi.fn();
-		vi.mocked(executeCommand).mockImplementationOnce((_commandPath, _params, _cwd, signal) => {
+		vi.mocked(executeCommand).mockImplementationOnce((_request, signal) => {
 			return new Promise((_resolve, reject) => {
 				signal?.addEventListener(
 					"abort",
@@ -163,17 +197,109 @@ describe("socket-server page limit", () => {
 			socket.on("connect", resolve);
 			socket.on("error", reject);
 		});
-		socket.write(
-			`${JSON.stringify({
-				id: 2,
-				method: "run",
-				params: { commandPath: "/tmp/hang.js", params: {} },
-			})}\n`,
-		);
+		socket.write(`${JSON.stringify(runRequest(2, { commandPath: "/tmp/hang.js" }))}\n`);
 		await vi.waitFor(() => expect(executeCommand).toHaveBeenCalled());
 
 		socket.destroy();
 
 		await vi.waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+	});
+});
+
+describe("socket-server login serialization", () => {
+	let socketPath: string;
+	let server: ReturnType<typeof createSocketServer>;
+
+	beforeEach(async () => {
+		mockPageCount = 0;
+		socketPath = await createTestSocketPath();
+		server = createSocketServer(socketPath, {
+			onStop: () => {},
+			onActivity: () => {},
+		});
+
+		await new Promise<void>((resolve, reject) => {
+			server.on("listening", resolve);
+			server.on("error", reject);
+		});
+	});
+
+	afterEach(async () => {
+		server?.close();
+		if (process.platform !== "win32") {
+			try {
+				await unlink(socketPath);
+			} catch {
+				// ignore
+			}
+		}
+	});
+
+	it("runs same-domain login commands one at a time", async () => {
+		let running = 0;
+		let maxRunning = 0;
+		vi.mocked(executeCommand).mockImplementation(async () => {
+			running++;
+			maxRunning = Math.max(maxRunning, running);
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			running--;
+			return "ok";
+		});
+
+		const login = (id: number, domain: string) =>
+			sendRequest(socketPath, runRequest(id, { command: { domain, action: "login" } }));
+
+		await Promise.all([login(1, "example.com"), login(2, "example.com")]);
+
+		expect(maxRunning).toBe(1);
+	});
+
+	it("runs different-domain logins concurrently", async () => {
+		let running = 0;
+		let maxRunning = 0;
+		vi.mocked(executeCommand).mockImplementation(async () => {
+			running++;
+			maxRunning = Math.max(maxRunning, running);
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			running--;
+			return "ok";
+		});
+
+		const login = (id: number, domain: string) =>
+			sendRequest(socketPath, runRequest(id, { command: { domain, action: "login" } }));
+
+		await Promise.all([login(1, "a.example"), login(2, "b.example")]);
+
+		expect(maxRunning).toBe(2);
+	});
+
+	it("rejects a queued login when the page limit is reached after it dequeues", async () => {
+		let started = 0;
+		let releaseFirst = (): void => {};
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		vi.mocked(executeCommand).mockImplementation(async () => {
+			started++;
+			if (started === 1) {
+				await firstGate;
+			}
+			return "ok";
+		});
+
+		const first = sendRequest(socketPath, runRequest(1, { command: { domain: "example.com", action: "login" } }));
+		await vi.waitFor(() => expect(started).toBe(1));
+
+		const queued = sendRequest(socketPath, runRequest(2, { command: { domain: "example.com", action: "login" } }));
+		// Wait until the queued request has passed its entry check, joined the
+		// lock queue, and been counted as an active session.
+		await vi.waitFor(() => expect(getActiveSessions()).toBe(2));
+		mockPageCount = 50;
+		releaseFirst();
+
+		const parsed = JSON.parse(await queued);
+		expect(parsed.error?.code).toBe("DAEMON_PAGE_LIMIT");
+		expect(started).toBe(1);
+		await first;
 	});
 });

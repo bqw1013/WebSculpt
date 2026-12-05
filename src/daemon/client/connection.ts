@@ -1,4 +1,7 @@
-import type { DaemonState } from "./state.js";
+import { unlink } from "node:fs/promises";
+import type { BrowserCommandRequest } from "../shared/protocol.js";
+import { killDaemonProcess } from "./kill-process.js";
+import { DAEMON_JSON, type DaemonState, readDaemonState } from "./state.js";
 import { sendRequest } from "./transport.js";
 
 /**
@@ -6,9 +9,10 @@ import { sendRequest } from "./transport.js";
  */
 export interface DaemonClient {
 	/**
-	 * Sends a run request to the daemon to execute the command module at the given path.
+	 * Sends a run request carrying the command module path and its non-sensitive
+	 * execution metadata to the daemon.
 	 */
-	run(commandPath: string, params: Record<string, string>, cwd?: string): Promise<unknown>;
+	run(request: BrowserCommandRequest): Promise<unknown>;
 }
 
 /**
@@ -21,9 +25,9 @@ export function createClient(
 ): DaemonClient {
 	const { socketPath, pid: recordedPid } = state;
 	return {
-		async run(commandPath: string, params: Record<string, string>, cwd?: string): Promise<unknown> {
+		async run(request: BrowserCommandRequest): Promise<unknown> {
 			try {
-				const result = await sendRequest(socketPath, "run", { commandPath, params, cwd });
+				const result = await sendRequest(socketPath, "run", request);
 				// The daemon wraps successful results as { success: true, data: ... }
 				if (result && typeof result === "object" && "success" in result) {
 					return (result as { success: boolean; data: unknown }).data;
@@ -49,9 +53,6 @@ export function createClient(
 					// only if PID still matches. For DAEMON_RESTARTING the daemon
 					// is already shutting down gracefully, so skip kill.
 					if (unreachable) {
-						const { readDaemonState, DAEMON_JSON } = await import("./state.js");
-						const { unlink } = await import("node:fs/promises");
-						const { killDaemonProcess } = await import("./kill-process.js");
 						const currentState = await readDaemonState();
 						if (currentState) {
 							if (currentState.pid === recordedPid) {
@@ -65,7 +66,7 @@ export function createClient(
 
 					// Retry once with a fresh daemon
 					const freshClient = await ensureClient();
-					return await freshClient.run(commandPath, params, cwd);
+					return await freshClient.run(request);
 				}
 
 				throw err;

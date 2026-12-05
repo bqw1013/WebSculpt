@@ -372,4 +372,37 @@ describe("command import", () => {
 		expect(payload.success).toBe(false);
 		expect(payload.error?.code).toBe("VALIDATION_ERROR");
 	});
+
+	it("rejects the reserved secret domain via validation", async () => {
+		const homeDir = await createIsolatedHome();
+		tempDirs.push(homeDir);
+
+		const pkgDir = join(homeDir, "secret-pkg");
+		await mkdir(join(pkgDir, "commands", "secret", "test"), { recursive: true });
+		await writeFile(
+			join(pkgDir, "commands", "secret", "test", "manifest.json"),
+			JSON.stringify({
+				action: "test",
+				description: "Should be rejected",
+				domain: "secret",
+				id: "secret-test",
+				parameters: [],
+				runtime: "node",
+				requiresBrowser: false,
+			}),
+			"utf8",
+		);
+		await writeFile(
+			join(pkgDir, "commands", "secret", "test", "command.js"),
+			"export default async function() { return { ok: true }; }\n",
+			"utf8",
+		);
+
+		const result = await runSourceCli(["command", "import", "--from", pkgDir, "--format", "json"], homeDir);
+		const payload = parseJsonOutput<CommandImportResult>(result.stdout);
+
+		expect(result.exitCode).toBe(1);
+		expect(payload.success).toBe(false);
+		expect(payload.error?.code).toBe("VALIDATION_ERROR");
+	});
 });

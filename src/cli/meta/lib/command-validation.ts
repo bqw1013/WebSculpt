@@ -1,4 +1,5 @@
 import { builtinModules } from "node:module";
+import { validateSecretsDeclaration } from "../../../infra/secrets/declaration.js";
 import type { ValidationDetail } from "../../../types/index.js";
 import {
 	getExportContract,
@@ -156,6 +157,11 @@ function validateL1Structure(
 				'Manifest \'authRequired\' must be one of: "required", "not-required", "unknown"',
 			);
 		}
+	}
+
+	// secrets declaration validation
+	if (Object.hasOwn(manifest, "secrets")) {
+		details.push(...validateSecretsDeclaration(manifest.secrets, runtime));
 	}
 
 	// Prerequisites validation

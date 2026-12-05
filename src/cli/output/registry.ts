@@ -69,6 +69,14 @@ import {
 } from "./renderers/explore.js";
 import { isScopeShowResult, renderScopeShowResult } from "./renderers/scope.js";
 import {
+	isSecretCheckFailure,
+	isSecretCheckSuccess,
+	isSecretListResult,
+	renderSecretCheckFailure,
+	renderSecretCheckSuccess,
+	renderSecretList,
+} from "./renderers/secret.js";
+import {
 	isSkillInstallResult,
 	isSkillStatusResult,
 	isSkillUninstallResult,
@@ -88,7 +96,12 @@ import {
  */
 export const renderers: AnyRenderer[] = [
 	register(isCommandImportResult, renderImportResult),
+	// Secret check failures carry per-domain results and must render before the generic error.
+	register(isSecretCheckFailure, renderSecretCheckFailure),
 	register(isMetaCommandError, renderError),
+	// Secret success renderers precede the skill renderers; check success also exposes a `results` array.
+	register(isSecretListResult, renderSecretList),
+	register(isSecretCheckSuccess, renderSecretCheckSuccess),
 	register(isCommandDraftResult, renderDraftResult),
 	register(isExploreNewResult, renderExploreNewResult),
 	register(isExploreAssessResult, renderExploreAssessResult),

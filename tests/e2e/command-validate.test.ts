@@ -255,6 +255,34 @@ describe("command validate", () => {
 		expect(payload.error?.code).toBe("RESERVED_DOMAIN");
 	});
 
+	it("rejects reserved domain 'secret' with RESERVED_DOMAIN in injection-simulation mode", async () => {
+		const homeDir = await createIsolatedHome();
+		tempDirs.push(homeDir);
+
+		const secretPackage = {
+			code: "export default async function() { return { ok: true }; }\n",
+			manifest: {
+				action: "sync",
+				description: "Should not validate",
+				domain: "secret",
+				id: "secret-sync",
+				parameters: [],
+				runtime: "node",
+				requiresBrowser: false,
+			},
+		};
+		const commandDirPath = await writeCommandDir(homeDir, "validate-secret-dir", secretPackage);
+		const result = await runSourceCli(
+			["command", "validate", "--from-dir", commandDirPath, "secret", "sync", "--format", "json"],
+			homeDir,
+		);
+		const payload = parseJsonOutput<{ success: boolean; error?: { code: string } }>(result.stdout);
+
+		expect(result.exitCode).toBe(1);
+		expect(payload.success).toBe(false);
+		expect(payload.error?.code).toBe("RESERVED_DOMAIN");
+	});
+
 	it("aggregates L1, L2, and L3 errors into a single VALIDATION_ERROR response", async () => {
 		const homeDir = await createIsolatedHome();
 		tempDirs.push(homeDir);

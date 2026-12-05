@@ -27,6 +27,13 @@ vi.mock("node:net", () => ({
 import { readFile, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { createClient } from "../../../src/daemon/client/connection.js";
+import type { BrowserCommandRequest } from "../../../src/daemon/shared/protocol.js";
+
+const request = (commandPath: string): BrowserCommandRequest => ({
+	commandPath,
+	params: {},
+	command: { domain: "test", action: "cmd" },
+});
 
 describe("createClient PID ownership", () => {
 	beforeEach(() => {
@@ -61,7 +68,7 @@ describe("createClient PID ownership", () => {
 		const mockEnsure = vi.fn().mockRejectedValue(new Error("retry failed"));
 		const client = createClient({ pid: 1234, socketPath: "\\.\\pipe\\test" }, mockEnsure);
 
-		await expect(client.run("/tmp/cmd.js", {})).rejects.toThrow("retry failed");
+		await expect(client.run(request("/tmp/cmd.js"))).rejects.toThrow("retry failed");
 		expect(mockKillDaemonProcess).toHaveBeenCalledTimes(1);
 		expect(mockKillDaemonProcess).toHaveBeenCalledWith(1234);
 		expect(unlink).toHaveBeenCalled();
@@ -91,7 +98,7 @@ describe("createClient PID ownership", () => {
 		const mockEnsure = vi.fn().mockRejectedValue(new Error("retry failed"));
 		const client = createClient({ pid: 1234, socketPath: "\\.\\pipe\\test" }, mockEnsure);
 
-		await expect(client.run("/tmp/cmd.js", {})).rejects.toThrow("retry failed");
+		await expect(client.run(request("/tmp/cmd.js"))).rejects.toThrow("retry failed");
 		expect(mockKillDaemonProcess).not.toHaveBeenCalled();
 		// Lock file cleanup from acquireDaemonLock may call unlink; ensure daemon.json is NOT removed.
 		const daemonJsonUnlinks = vi.mocked(unlink).mock.calls.filter((call) => String(call[0]).includes("daemon.json"));

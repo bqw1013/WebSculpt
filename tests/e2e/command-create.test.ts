@@ -365,4 +365,36 @@ describe("command create", () => {
 			}),
 		);
 	});
+
+	it("rejects reserved domain 'secret' with RESERVED_DOMAIN", async () => {
+		const homeDir = await createIsolatedHome();
+		tempDirs.push(homeDir);
+
+		const secretPackage = {
+			code: "export default async function() { return { ok: true }; }\n",
+			manifest: {
+				action: "sync",
+				description: "Should not be created",
+				domain: "secret",
+				id: "secret-sync",
+				parameters: [],
+				runtime: "node",
+				requiresBrowser: false,
+			},
+		};
+		const commandDirPath = await writeCommandDir(homeDir, "secret-dir", secretPackage);
+		const result = await runSourceCli(
+			["command", "create", "secret", "sync", "--from-dir", commandDirPath, "--format", "json"],
+			homeDir,
+		);
+		const payload = parseJsonOutput<CommandCreateResult>(result.stdout);
+
+		expect(result.exitCode).toBe(1);
+		expect(payload.success).toBe(false);
+		expect(payload.error).toEqual(
+			expect.objectContaining({
+				code: "RESERVED_DOMAIN",
+			}),
+		);
+	});
 });

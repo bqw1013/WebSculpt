@@ -1,10 +1,10 @@
 # WebSculpt 认证与凭据设计
 
-::: info 设计状态
-本文档描述的认证与凭据能力目前处于设计阶段，尚未落地实现。能力交付完成后，移除本提示即可作为正式文档。
+::: info 实现状态
+`secret list/check`、`secrets` 声明、daemon 端 `ctx.secrets.get()`、账密自动登录与输出脱敏已实现。扫码/短信等人工登录（`--wait`、`ctx.waitUntil()`）、`ctx.clearDomainStorage()` 与 `logout` 仍属后续变更，本文对应章节会明确标注。
 :::
 
-> 本文档面向 WebSculpt 用户与 AI Agent，说明多平台登录态管理的设计边界、日常使用方式、环境准备、认证命令接口与编写规范，以及 CLI 错误码契约。
+> 本文档面向 WebSculpt 用户与 AI Agent，说明多平台登录态管理的设计边界、日常使用方式、环境准备、认证命令接口与编写规范，以及 CLI 错误码契约。实现者另见 [`Auth-Design.md`](./Auth-Design.md) 中已拍板的运行时决策与关键场景规则。
 
 ---
 
@@ -67,6 +67,8 @@ WebSculpt 复用已打开浏览器的登录态，但长期使用中登录态会�
 | **免登录** | arXiv、Hacker News（只读） | 无需提供 `login` 与 `logout` 命令 | 否 |
 
 ### 2.3 扫码与前台补登（`--wait`）
+
+> 本节描述人工登录能力，属于后续变更，当前版本尚未实现。
 
 对扫码、短信验证码或滑块风控类平台，`login` 命令支持可选参数 `--wait`，区分后台自动调用与前台人工补登：
 
@@ -149,6 +151,11 @@ backend: keepassxc (ready)
   reddit: ok
 ```
 
+路径规则：
+
+- `database`、`keyfile` 必须是绝对路径或以 `~` 开头；相对路径会被拒绝。
+- `executable` 可选，必须是 `keepassxc-cli` 的绝对路径；省略时从 `PATH` 查找。
+
 ---
 
 ## 4. 认证命令接口与编写
@@ -202,12 +209,12 @@ export default async (page, params, cwd, ctx) => {
 | 方法 | 适用场景 | 运行时保障 |
 | :--- | :--- | :--- |
 | `ctx.secrets.get(field)` | 账密自动登录 | 首次调用时才解锁密码库；输出与异常中的 `password` / `totp` 自动脱敏为 `***`（保留 `username`） |
-| `ctx.waitUntil(check, options?)` | 扫码等交互式等待 | 统一监听超时、`Ctrl+C` 与手动关页，任意退出路径下自动关闭页签 |
-| `ctx.clearDomainStorage(domains)` | `logout` 清理本地会话 | 仅清理传入站点域名，不影响其他平台及共享主账号 |
+| `ctx.waitUntil(check, options?)` | 扫码等交互式等待（后续变更） | 统一监听超时、`Ctrl+C` 与手动关页，任意退出路径下自动关闭页签 |
+| `ctx.clearDomainStorage(domains)` | `logout` 清理本地会话（后续变更） | 仅清理传入站点域名，不影响其他平台及共享主账号 |
 
 ### 4.3 典型命令示例
 
-以下示例展示了 `auth-status`、账密 `login`、扫码 `login (--wait)` 与 `logout` 的基本结构（`login` 中的 `checkAuthStatus` 为各平台复用的登录态检测逻辑）：
+以下示例展示了 `auth-status`、账密 `login`、扫码 `login (--wait)` 与 `logout` 的基本结构（`login` 中的 `checkAuthStatus` 为各平台复用的登录态检测逻辑）。其中 `--wait` 与 `logout` 示例属于后续变更，当前版本尚未实现。
 
 ::: code-group
 
@@ -338,7 +345,7 @@ export default async (page, params, cwd, ctx) => {
 
 | 命令 | 作用 | 检查范围 |
 | :--- | :--- | :--- |
-| `websculpt secret check [domain]` | 检查密码库能否正常解锁，并核对平台账号记录是否齐全 | 省略 `domain` 时按已安装命令的 `secrets.required` 核对；指定 `domain` 时查唯一同名记录（有命令声明时同时校验必填字段） |
+| `websculpt secret check [domain]` | 检查密码库能否正常解锁，并核对平台账号记录是否齐全 | 省略 `domain` 时按完整有效命令注册表的 `secrets.required` 核对（不受项目 scope 过滤）；指定 `domain` 时查唯一同名记录（有命令声明时同时校验必填字段） |
 | `websculpt secret list` | 列出密码库中已录入的平台与字段 | 仅输出 `domain` 与字段名 |
 
 `secret check` 仅在密码库可用且全部检查通过时返回 `success: true`，典型 JSON 输出如下：
@@ -351,11 +358,11 @@ export default async (page, params, cwd, ctx) => {
   "backend": "keepassxc",
   "error": {
     "code": "SECRET_NOT_FOUND",
-    "message": "Missing required credentials for 1 domain(s): reddit"
+    "message": "Missing required credentials for 1 domain: reddit"
   },
   "results": [
     { "domain": "github", "status": "ok" },
-    { "domain": "reddit", "status": "missing", "code": "SECRET_NOT_FOUND" }
+    { "domain": "reddit", "status": "missing", "code": "SECRET_NOT_FOUND", "missing": ["username", "password"] }
   ]
 }
 ```
@@ -365,7 +372,7 @@ export default async (page, params, cwd, ctx) => {
   "success": false,
   "error": {
     "code": "SECRETS_UNAVAILABLE",
-    "message": "keepassxc-cli not found in PATH. Install KeePassXC and ensure keepassxc-cli is available."
+    "message": "KeePassXC CLI \"keepassxc-cli\" was not found. Install KeePassXC, ensure it is on PATH, or set secrets.executable."
   }
 }
 ```
@@ -385,7 +392,7 @@ export default async (page, params, cwd, ctx) => {
 
 ### 6.2 统一错误码
 
-以下错误均属于认证或环境状态问题，需先按建议动作处理后再重试（业务命令遇反爬或验证码仍返回 `BLOCKED`）：
+以下错误均属于认证或环境状态问题，需先按建议动作处理后再重试（业务命令遇站点拦截或验证码仍返回 `BLOCKED`）：
 
 | 错误码 | 触发来源 | 触发场景 | 建议处理动作 |
 | :--- | :--- | :--- | :--- |
@@ -394,7 +401,7 @@ export default async (page, params, cwd, ctx) => {
 | `SECRETS_UNAVAILABLE` | 需要凭据的命令 | 未配置 `secrets`、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败 | 运行 `websculpt secret check` 按提示修复环境 |
 | `SECRET_NOT_FOUND` | 需要凭据的命令 | 密码库可正常解锁，但缺少对应 `domain` 记录、缺少字段或存在同名冲突 | 在 KeePassXC 中补录记录或清理重复项 |
 
-扩展命令失败输出示例：
+扩展命令失败输出示例（`MANUAL_LOGIN_REQUIRED` 及其扩展字段属于后续变更，当前版本尚未实现）：
 
 ```json
 {

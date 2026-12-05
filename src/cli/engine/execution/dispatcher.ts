@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { ensureDaemonClient } from "../../../daemon/client/index.js";
+import type { BrowserCommandRequest } from "../../../daemon/shared/protocol.js";
 import type { CommandManifest } from "../../../types/index.js";
 import { normalizeRuntime } from "../../runtime/index.js";
 
@@ -14,6 +15,21 @@ function buildParams(manifest: CommandManifest, args: Record<string, string>): R
 		}
 	}
 	return params;
+}
+
+function buildBrowserRequest(
+	manifest: CommandManifest,
+	commandPath: string,
+	params: Record<string, string>,
+): BrowserCommandRequest {
+	const command: BrowserCommandRequest["command"] = {
+		domain: manifest.domain,
+		action: manifest.action,
+	};
+	if (manifest.secrets !== undefined) {
+		command.secrets = manifest.secrets;
+	}
+	return { commandPath, params, cwd: process.cwd(), command };
 }
 
 /**
@@ -39,10 +55,10 @@ const INFRASTRUCTURE_CODES = new Set(["DAEMON_START_FAILED", "DAEMON_UNREACHABLE
 /**
  * Executes a browser runtime command via the websculpt-daemon.
  */
-async function runPlaywrightDaemonCommand(commandPath: string, params: Record<string, string>): Promise<unknown> {
+async function runPlaywrightDaemonCommand(request: BrowserCommandRequest): Promise<unknown> {
 	try {
 		const client = await ensureDaemonClient();
-		return await client.run(commandPath, params, process.cwd());
+		return await client.run(request);
 	} catch (err) {
 		const execErr = err as Error & { code?: string };
 		const code = execErr.code;
@@ -87,7 +103,7 @@ export async function runCommand(
 		case "node":
 			return await runNodeCommand(commandPath, params);
 		case "browser":
-			return await runPlaywrightDaemonCommand(commandPath, params);
+			return await runPlaywrightDaemonCommand(buildBrowserRequest(manifest, commandPath, params));
 		// Future runtimes can be plugged in below:
 		// case "shell": return await runShellCommand(commandPath, params);
 		// case "python": return await runPythonCommand(commandPath, params);

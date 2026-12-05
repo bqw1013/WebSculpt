@@ -26,7 +26,7 @@ WebSculpt CLI 是命令的发现、执行与管理入口。它面向人类用户
 
 **关键规则**：
 
-- Meta 命令（`capture`、`command`、`config`、`daemon`、`explore`、`scope`、`skill`）在系统层面直接注册，不参与扩展命令扫描，因此不会被 User 或 Builtin 覆盖。
+- Meta 命令（`capture`、`command`、`config`、`daemon`、`explore`、`scope`、`secret`、`skill`）在系统层面直接注册，不参与扩展命令扫描，因此不会被 User 或 Builtin 覆盖。
 - User 与 Builtin 的冲突以 User 为准。
 
 ## 2. 扩展命令结构
@@ -79,6 +79,9 @@ Builtin 命令的物理位置在 `src/cli/builtin/<domain>/<action>/`，结构�
 | `prerequisites` | `string[]` | 可选，命令特定的前置条件说明 |
 | `requiresBrowser` | `boolean` | 是否需要浏览器环境；`browser` 运行时必须为 `true`，其他运行时必须为 `false` |
 | `authRequired` | `string` | 可选，命令是否需要登录/认证：`"required"`、`"not-required"`、`"unknown"`（默认） |
+| `secrets` | `object` | 可选，声明命令需要读取的凭据字段：`{ required?: string[], optional?: string[] }` |
+
+`secrets.required` 与 `secrets.optional` 仅允许 `username`、`password`、`totp`，同一字段不得同时出现在两组中；仅 `browser` 运行时命令可以声明 `secrets`。未声明的字段无法通过 `ctx.secrets` 读取，详见 [`Auth.md`](./Auth.md#_4-1-声明凭据依赖-manifest-json)。
 
 `id`、`domain`、`action` 为系统维护字段，由 `command create` 自动注入，草稿阶段无需填写。`requiresBrowser` 由 `command draft` 和 `capture new` 根据所选运行时自动推导，通常无需手动修改。
 
@@ -266,7 +269,7 @@ websculpt command draft <domain> <action> [options]
 
 **关键行为**
 
-- 保留域（`command`、`config`、`skill`、`daemon`、`capture`、`scope`、`explore`）报错 `RESERVED_DOMAIN`；目标目录已存在且无 `--force` 时报错 `ALREADY_EXISTS`
+- 保留域（`command`、`config`、`skill`、`daemon`、`capture`、`scope`、`explore`、`secret`）报错 `RESERVED_DOMAIN`；目标目录已存在且无 `--force` 时报错 `ALREADY_EXISTS`
 - 生成 `manifest.json`（不含 `id`/`domain`/`action`）、入口文件、`README.md`、`context.md`
 - `shell`/`python` 运行时会附带 `RUNTIME_NOT_EXECUTABLE` 警告（不可执行）
 
@@ -421,7 +424,7 @@ websculpt command import --from <dir> [--force] [--dry-run]
 - 如果包目录下存在 `index.json`，其 `commands` 数组必须与 `commands/` 下的实际目录完全一致，否则返回错误 `INDEX_MISMATCH`
 - 如果不存在 `index.json`，import 会直接扫描 `commands/` 目录发现命令
 - 导入前对所有命令执行 L1–L3 分层校验：任一命令校验不通过则整体终止，不写入任何文件，返回 `VALIDATION_ERROR` 及 per-command 错误详情
-- 保留域命令（`command`、`config`、`skill`、`daemon`、`capture`、`scope`、`explore`）在校验阶段被拒绝
+- 保留域命令（`command`、`config`、`skill`、`daemon`、`capture`、`scope`、`explore`、`secret`）在校验阶段被拒绝
 - 同名用户命令已存在时：默认跳过（状态 `skipped`），`--force` 覆盖（状态 `overwritten`）
 - 覆盖前先完整写入新版本，成功后才替换旧版本；提交失败时不会破坏旧版本，并会尝试恢复
 - 批量导入在首个写入失败后停止：已完成命令保留实际状态，失败命令标记 `failed`，未执行命令标记 `not_attempted`；响应 `success: false`，顶层错误码仍为 `IMPORT_ERROR`，并包含完整的 `results`
@@ -689,6 +692,57 @@ websculpt scope remove <identifier>
 
 - 操作对象为向上遍历找到的**最近**一个 scope
 - 无 scope 时报错 `NO_SCOPE_FOUND`
+
+---
+
+### 4.8 `secret`
+
+管理 KeePassXC 凭据的自检与清单查询。凭据本身在 KeePassXC 客户端中录入，`secret` 只读、不写密码库。完整契约见 [`Auth.md`](./Auth.md#_6-凭据命令与错误码参考)。
+
+#### `secret list`
+
+列出密码库中已录入的 domain 及其字段名，不输出任何字段值。默认输出人类可读文本，`-f json` 输出结构化结果。
+
+```bash
+websculpt secret list
+websculpt -f json secret list
+```
+
+**输出**
+
+- human：每个 domain 一行，形如 `<domain>: <field-names>`
+- JSON：`{ "success": true, "backend": "keepassxc", "entries": [{ "domain": "github", "fields": ["username", "password", "totp"] }] }`
+
+结果按 domain 字典序排列，字段按 `username`、`password`、`totp` 固定顺序输出。
+
+---
+
+#### `secret check [domain]`
+
+验证凭据后端是否可用，并核对生效命令声明的 `secrets.required` 字段。
+
+```bash
+websculpt secret check
+websculpt secret check github
+```
+
+| 参数 | 说明 |
+|------|------|
+| `[domain]` | 可选，只检查指定 domain 的唯一同名记录及已声明必填字段 |
+
+**检查范围**
+
+- 省略 `domain` 时检查完整生效注册表，**不受**当前项目 scope 过滤；检查范围与输出契约见 [`Auth.md`](./Auth.md#_6-凭据命令与错误码参考)。
+- 指定 `domain` 时检查密码库中唯一同名记录；若有生效命令为该 domain 声明必填字段，同时校验这些字段。
+
+**关键行为**
+
+- 缺少某个 domain 的记录或必填字段时，继续核对其他 domain，最终返回 `SECRET_NOT_FOUND`；`results` 保留逐 domain 状态，缺失时带 `missing` 字段列表。
+- 密码库不可用（未配置、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败）时停止检查并返回 `SECRETS_UNAVAILABLE`。
+- 生效命令包含非法的 `secrets` 声明（非法字段、重复声明或错误结构）时返回 `VALIDATION_ERROR`，并指出对应命令；指定 `domain` 时只校验该 domain 的声明。
+- 仅在全部检查通过时返回 `success: true`；`optional` 字段缺失不导致失败。
+
+---
 
 ## 5. 使用示例
 

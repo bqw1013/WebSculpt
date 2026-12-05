@@ -16,14 +16,44 @@ const mockManifest = (runtime: string) => ({
 	parameters: [],
 });
 
-describe("runCommand browser cwd forwarding", () => {
-	it("passes process.cwd() as third argument to daemon client run", async () => {
+describe("runCommand browser request metadata", () => {
+	it("sends command path, params, cwd, and command identity to the daemon client", async () => {
 		const mockRun = vi.fn().mockResolvedValue("ok");
 		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
 
 		await runCommand(mockManifest("browser") as never, "/tmp/cmd.js", {});
 
-		expect(mockRun).toHaveBeenCalledWith("/tmp/cmd.js", {}, process.cwd());
+		expect(mockRun).toHaveBeenCalledWith({
+			commandPath: "/tmp/cmd.js",
+			params: {},
+			cwd: process.cwd(),
+			command: { domain: "test", action: "cmd" },
+		});
+	});
+
+	it("forwards the secrets declaration when the manifest declares one", async () => {
+		const mockRun = vi.fn().mockResolvedValue("ok");
+		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
+
+		const manifest = { ...mockManifest("browser"), secrets: { required: ["username", "password"] } };
+		await runCommand(manifest as never, "/tmp/cmd.js", {});
+
+		expect(mockRun).toHaveBeenCalledWith({
+			commandPath: "/tmp/cmd.js",
+			params: {},
+			cwd: process.cwd(),
+			command: { domain: "test", action: "cmd", secrets: { required: ["username", "password"] } },
+		});
+	});
+
+	it("omits the secrets key for commands without a declaration", async () => {
+		const mockRun = vi.fn().mockResolvedValue("ok");
+		vi.mocked(ensureDaemonClient).mockResolvedValue({ run: mockRun });
+
+		await runCommand(mockManifest("browser") as never, "/tmp/cmd.js", {});
+
+		const request = mockRun.mock.calls[0]?.[0] as { command: Record<string, unknown> };
+		expect(request.command).not.toHaveProperty("secrets");
 	});
 });
 

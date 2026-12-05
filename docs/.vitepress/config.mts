@@ -45,6 +45,7 @@ const enNav = [
 	{ text: "Architecture", link: "/en/Architecture" },
 	{ text: "Capture", link: "/en/Capture" },
 	{ text: "Daemon", link: "/en/Daemon" },
+	{ text: "Auth", link: "/en/Auth" },
 ];
 
 export default defineConfig({

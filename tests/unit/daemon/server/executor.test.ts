@@ -4,6 +4,9 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as ExecutorModule from "../../../../src/daemon/server/executor/executor.js";
+import type { BrowserCommandRequest } from "../../../../src/daemon/shared/protocol.js";
+import type { SecretsService } from "../../../../src/infra/secrets/service.js";
+import type { SecretField, SecretsDeclaration } from "../../../../src/types/index.js";
 
 vi.mock("../../../../src/daemon/server/executor/browser-manager.js", () => ({
 	withBrowser: vi.fn(),
@@ -11,9 +14,42 @@ vi.mock("../../../../src/daemon/server/executor/browser-manager.js", () => ({
 	releasePage: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { acquirePage, withBrowser } from "../../../../src/daemon/server/executor/browser-manager.js";
+import { acquirePage, releasePage, withBrowser } from "../../../../src/daemon/server/executor/browser-manager.js";
 
-describe("executeCommand timeout", () => {
+function unused(): Promise<never> {
+	return Promise.reject(new Error("not used"));
+}
+
+function fakeSecretsService(readDomain: SecretsService["readDomain"]): SecretsService {
+	return { list: unused, readDomain, checkDomain: unused, checkAll: unused };
+}
+
+interface RequestOptions {
+	params?: Record<string, string>;
+	cwd?: string;
+	domain?: string;
+	action?: string;
+	secrets?: SecretsDeclaration;
+}
+
+function browserRequest(commandPath: string, options: RequestOptions = {}): BrowserCommandRequest {
+	const command: BrowserCommandRequest["command"] = {
+		domain: options.domain ?? "test",
+		action: options.action ?? "cmd",
+	};
+	if (options.secrets !== undefined) {
+		command.secrets = options.secrets;
+	}
+	const request: BrowserCommandRequest = { commandPath, params: options.params ?? {}, command };
+	if (options.cwd !== undefined) {
+		request.cwd = options.cwd;
+	}
+	return request;
+}
+
+const PASSWORD = "P@ssw0rd-secret";
+
+describe("executeCommand lifecycle", () => {
 	let tempDir: string;
 	let rejectEvaluate: ((reason: Error) => void) | null = null;
 	let mockPage: Page;
@@ -61,7 +97,7 @@ describe("executeCommand timeout", () => {
 		const hangingPath = join(tempDir, "hang.js");
 		writeFileSync(hangingPath, "export default async (page) => await page.evaluate(() => {});", "utf-8");
 
-		await expect(executeCommand(hangingPath, {})).rejects.toThrow("Command execution timed out");
+		await expect(executeCommand(browserRequest(hangingPath))).rejects.toThrow("Command execution timed out");
 	});
 
 	it("closes the page when the client disconnects", async () => {
@@ -69,8 +105,29 @@ describe("executeCommand timeout", () => {
 		writeFileSync(hangingPath, "export default async (page) => await page.evaluate(() => {});", "utf-8");
 		const controller = new AbortController();
 
-		const execution = executeCommand(hangingPath, {}, undefined, controller.signal);
+		const execution = executeCommand(browserRequest(hangingPath), controller.signal);
 		await vi.waitFor(() => expect(mockPage.evaluate).toHaveBeenCalled());
+		controller.abort();
+
+		await expect(execution).rejects.toMatchObject({ code: "CLIENT_DISCONNECTED" });
+		expect(mockPage.close).toHaveBeenCalled();
+	});
+
+	it("enforces the timeout when the handler never settles", { timeout: 5000 }, async () => {
+		const neverPath = join(tempDir, "never.js");
+		writeFileSync(neverPath, "export default async () => await new Promise(() => {});", "utf-8");
+
+		await expect(executeCommand(browserRequest(neverPath))).rejects.toMatchObject({ code: "COMMAND_TIMEOUT" });
+		expect(mockPage.close).toHaveBeenCalled();
+	});
+
+	it("rejects on client disconnect when the handler never settles", async () => {
+		const neverPath = join(tempDir, "never-disconnect.js");
+		writeFileSync(neverPath, "export default async () => await new Promise(() => {});", "utf-8");
+		const controller = new AbortController();
+
+		const execution = executeCommand(browserRequest(neverPath), controller.signal);
+		await new Promise((resolve) => setTimeout(resolve, 10));
 		controller.abort();
 
 		await expect(execution).rejects.toMatchObject({ code: "CLIENT_DISCONNECTED" });
@@ -81,16 +138,39 @@ describe("executeCommand timeout", () => {
 		const cwdPath = join(tempDir, "cwd-cmd.js");
 		writeFileSync(cwdPath, "export default async (page, params, cwd) => cwd;", "utf-8");
 
-		const result = await executeCommand(cwdPath, {}, "/custom/cwd");
+		const result = await executeCommand(browserRequest(cwdPath, { cwd: "/custom/cwd" }));
 		expect(result).toBe("/custom/cwd");
 	});
 
-	it("clears the timeout when the command completes before the deadline", async () => {
+	it("returns a normal command page to the pool", async () => {
 		const quickPath = join(tempDir, "quick.js");
 		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
 
-		const result = await executeCommand(quickPath, {});
+		const result = await executeCommand(browserRequest(quickPath));
+
 		expect(result).toBe("ok");
+		expect(releasePage).toHaveBeenCalledWith(mockPage);
+		expect(mockPage.close).not.toHaveBeenCalled();
+	});
+
+	it("closes the login page instead of returning it to the pool", async () => {
+		const loginPath = join(tempDir, "login.js");
+		writeFileSync(loginPath, "export default async () => 'ok';", "utf-8");
+
+		const result = await executeCommand(browserRequest(loginPath, { action: "login" }));
+
+		expect(result).toBe("ok");
+		expect(mockPage.close).toHaveBeenCalled();
+		expect(releasePage).not.toHaveBeenCalled();
+	});
+
+	it("closes the login page when the handler throws", async () => {
+		const loginPath = join(tempDir, "login-fail.js");
+		writeFileSync(loginPath, "export default async () => { throw new Error('login failed'); };", "utf-8");
+
+		await expect(executeCommand(browserRequest(loginPath, { action: "login" }))).rejects.toThrow("login failed");
+		expect(mockPage.close).toHaveBeenCalled();
+		expect(releasePage).not.toHaveBeenCalled();
 	});
 
 	it("resolves file I/O relative to cwd using path.resolve", async () => {
@@ -108,7 +188,7 @@ describe("executeCommand timeout", () => {
 		].join("\n");
 		writeFileSync(cmdPath, code, "utf-8");
 
-		const result = await executeCommand(cmdPath, { output: outputFile }, outputDir);
+		const result = await executeCommand(browserRequest(cmdPath, { params: { output: outputFile }, cwd: outputDir }));
 
 		expect(result).toBe("written");
 		const expectedPath = join(outputDir, outputFile);
@@ -117,4 +197,178 @@ describe("executeCommand timeout", () => {
 
 		rmSync(outputDir, { recursive: true, force: true });
 	});
+});
+
+describe("executeCommand credential context", () => {
+	let tempDir: string;
+	let mockPage: Page;
+	let executeCommand: typeof ExecutorModule.executeCommand;
+
+	beforeEach(async () => {
+		vi.clearAllMocks();
+		tempDir = mkdtempSync(join(tmpdir(), "ws-secrets-"));
+
+		mockPage = {
+			close: vi.fn().mockResolvedValue(undefined),
+			evaluate: vi.fn(),
+		} as unknown as Page;
+		vi.mocked(acquirePage).mockResolvedValue(mockPage);
+		vi.mocked(withBrowser).mockImplementation(async (fn) => fn({} as Browser));
+
+		vi.resetModules();
+		const mod = await import("../../../../src/daemon/server/executor/executor.js");
+		executeCommand = mod.executeCommand;
+	});
+
+	afterEach(() => {
+		rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	function writeCommand(name: string, body: string): string {
+		const commandPath = join(tempDir, name);
+		writeFileSync(commandPath, body, "utf-8");
+		return commandPath;
+	}
+
+	it("provides an empty context to commands without declared secrets", async () => {
+		const commandPath = writeCommand(
+			"no-secrets.js",
+			"export default async (page, params, cwd, ctx) => ctx.secrets === undefined;",
+		);
+
+		const createSecretsService = vi.fn();
+		const result = await executeCommand(browserRequest(commandPath), undefined, { createSecretsService });
+
+		expect(result).toBe(true);
+		expect(createSecretsService).not.toHaveBeenCalled();
+	});
+
+	it("lets existing three-argument handlers ignore the context", async () => {
+		const commandPath = writeCommand("three-args.js", "export default async (page, params, cwd) => 'ok';");
+		const createSecretsService = vi
+			.fn()
+			.mockResolvedValue(fakeSecretsService(async () => ({ status: "ok", values: {}, missing: [] })));
+
+		const result = await executeCommand(
+			browserRequest(commandPath, { secrets: { optional: ["username"] } }),
+			undefined,
+			{ createSecretsService },
+		);
+
+		expect(result).toBe("ok");
+	});
+
+	it("redacts loaded secrets from returned data while keeping the username", async () => {
+		const commandPath = writeCommand(
+			"leak.js",
+			[
+				"export default async (page, params, cwd, ctx) => {",
+				'  const password = await ctx.secrets.get("password");',
+				`  return { password, note: \`value: \${password}\`, username: "alice" };`,
+				"};",
+			].join("\n"),
+		);
+		const createSecretsService = vi.fn().mockResolvedValue(
+			fakeSecretsService(async () => ({
+				status: "ok",
+				values: { username: "alice", password: PASSWORD },
+				missing: [],
+			})),
+		);
+
+		const result = await executeCommand(
+			browserRequest(commandPath, { secrets: { required: ["username", "password"] } }),
+			undefined,
+			{ createSecretsService },
+		);
+
+		expect(result).toEqual({ password: "***", note: "value: ***", username: "alice" });
+	});
+
+	it("redacts loaded secrets from thrown errors and preserves the code", async () => {
+		const commandPath = writeCommand(
+			"throw.js",
+			[
+				"export default async (page, params, cwd, ctx) => {",
+				'  const password = await ctx.secrets.get("password");',
+				`  const error = new Error(\`login failed for \${password}\`);`,
+				'  error.code = "AUTH_REQUIRED";',
+				"  throw error;",
+				"};",
+			].join("\n"),
+		);
+		const createSecretsService = vi
+			.fn()
+			.mockResolvedValue(
+				fakeSecretsService(async () => ({ status: "ok", values: { password: PASSWORD }, missing: [] })),
+			);
+
+		const execution = executeCommand(
+			browserRequest(commandPath, { secrets: { required: ["password"] } }),
+			undefined,
+			{ createSecretsService },
+		);
+
+		await expect(execution).rejects.toMatchObject({ code: "AUTH_REQUIRED", message: "login failed for ***" });
+	});
+
+	it("rejects undeclared fields without starting the secrets backend", async () => {
+		const commandPath = writeCommand(
+			"undeclared.js",
+			'export default async (page, params, cwd, ctx) => ctx.secrets.get("password");',
+		);
+		const createSecretsService = vi.fn();
+
+		const execution = executeCommand(
+			browserRequest(commandPath, { secrets: { optional: ["username"] } }),
+			undefined,
+			{ createSecretsService },
+		);
+
+		await expect(execution).rejects.toMatchObject({ code: "COMMAND_EXECUTION_ERROR" });
+		expect(createSecretsService).not.toHaveBeenCalled();
+	});
+
+	it("returns SECRET_NOT_FOUND with domain and field for a missing required record", async () => {
+		const commandPath = writeCommand(
+			"missing.js",
+			'export default async (page, params, cwd, ctx) => ctx.secrets.get("password");',
+		);
+		const createSecretsService = vi
+			.fn()
+			.mockResolvedValue(fakeSecretsService(async () => ({ status: "missing", values: {}, missing: ["password"] })));
+
+		const execution = executeCommand(
+			browserRequest(commandPath, { domain: "example.com", secrets: { required: ["password"] } }),
+			undefined,
+			{ createSecretsService },
+		);
+
+		await expect(execution).rejects.toMatchObject({
+			code: "SECRET_NOT_FOUND",
+			domain: "example.com",
+			field: "password",
+		});
+	});
+
+	it.each<SecretField>(["username", "password"])(
+		"returns undefined for a missing optional %s field",
+		async (field) => {
+			const commandPath = writeCommand(
+				"optional.js",
+				`export default async (page, params, cwd, ctx) => ctx.secrets.get("${field}");`,
+			);
+			const createSecretsService = vi
+				.fn()
+				.mockResolvedValue(fakeSecretsService(async () => ({ status: "ok", values: {}, missing: [field] })));
+
+			const result = await executeCommand(
+				browserRequest(commandPath, { secrets: { optional: [field] } }),
+				undefined,
+				{ createSecretsService },
+			);
+
+			expect(result).toBeUndefined();
+		},
+	);
 });

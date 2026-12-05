@@ -10,9 +10,10 @@ describe("RESERVED_DOMAINS", () => {
 		expect(RESERVED_DOMAINS.has("capture")).toBe(true);
 	});
 
-	it("includes scope and explore to align with CLI documentation", () => {
+	it("includes scope, explore, and secret to align with CLI documentation", () => {
 		expect(RESERVED_DOMAINS.has("scope")).toBe(true);
 		expect(RESERVED_DOMAINS.has("explore")).toBe(true);
+		expect(RESERVED_DOMAINS.has("secret")).toBe(true);
 	});
 
 	it("does not include common user domain names", () => {

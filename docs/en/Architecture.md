@@ -186,7 +186,7 @@ Regardless of path, both `command create` and `capture finalize` enforce L1–L3
 
 The CLI is the discovery, management, and lifecycle entry point for commands, offering the same interface to both human users and AI.
 
-- **Meta commands**: Manage the CLI itself and the command library. Includes `command`, `config`, `daemon`, `explore`, `scope`, `skill`, `capture`.
+- **Meta commands**: Manage the CLI itself and the command library. Includes `command`, `config`, `daemon`, `explore`, `scope`, `secret`, `skill`, `capture`.
 - **Extension commands**: Reusable information acquisition workflows. Meta commands cannot be overridden, preventing extension commands from breaking core management capabilities.
 
 ### 5.2 Lookup Priority
@@ -223,6 +223,12 @@ WebSculpt currently supports four runtimes:
 
 The daemon centrally manages browser resources, responsible for memory monitoring, automatic restart triggered by execution count thresholds, and metrics and log persistence. See [`Daemon.md`](./Daemon.md) for details.
 
+### 6.1 Credential Reads (`src/infra/secrets/`)
+
+Credential reads are provided by `src/infra/secrets/`, split into small modules by responsibility: `config` strictly parses the `secrets` configuration, `process` wraps subprocess arguments, timeouts, cancellation, and output limits, `keepassxc` is the only adapter that knows `keepassxc-cli` arguments and output formats, `service` composes configuration and backend and provides entry listings and declared-field reads, and `redaction` creates the execution-level redactor. The module does not depend on CLI or daemon modules; the CLI `secret` commands and the daemon each create their own service instance, sharing code and error semantics rather than the vault or a plaintext cache.
+
+For credentials, the runtime performs only declarative reads, short-term holding, and structured-exit redaction. It is not a credential sandbox against malicious commands and does not promise to prevent a command from actively printing, writing to a file, or exfiltrating over the network. See [`Auth-Design.md`](./Auth-Design.md) for details.
+
 ---
 
 ## 7. Directory Layout
@@ -248,6 +254,7 @@ WebSculpt/
 │   │   └── shared/             # protocol definitions and cross-process shared paths
 │   ├── types/                  # cross-layer shared TypeScript type definitions
 │   └── infra/                  # infrastructure utilities: user directory paths, config and log I/O
+│       └── secrets/            # credential config parsing, KeePassXC adapter, service and redaction
 ├── skills/                     # agent skill deliverables
 │   ├── websculpt-explore/      # explore stage skill (includes access references)
 │   └── websculpt-capture/      # capture stage skill (includes authoring contracts)

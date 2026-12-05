@@ -26,7 +26,7 @@ When `websculpt <domain> <action>` is entered, the system resolves it in the fol
 
 **Key rules**:
 
-- Meta commands (`capture`, `command`, `config`, `daemon`, `explore`, `scope`, `skill`) are registered at the system level and do not participate in extension command scanning, so they cannot be overridden by User or Builtin commands.
+- Meta commands (`capture`, `command`, `config`, `daemon`, `explore`, `scope`, `secret`, `skill`) are registered at the system level and do not participate in extension command scanning, so they cannot be overridden by User or Builtin commands.
 - Conflicts between User and Builtin are resolved in favor of User.
 
 ## 2. Extension Command Structure
@@ -79,6 +79,9 @@ Extension commands can be created through two paths:
 | `prerequisites` | `string[]` | Optional, command-specific prerequisite descriptions |
 | `requiresBrowser` | `boolean` | Whether a browser environment is required; must be `true` for `browser` runtime, must be `false` for other runtimes |
 | `authRequired` | `string` | Optional, whether the command requires login/authentication: `"required"`, `"not-required"`, `"unknown"` (default) |
+| `secrets` | `object` | Optional, declares the credential fields the command needs to read: `{ required?: string[], optional?: string[] }` |
+
+`secrets.required` and `secrets.optional` allow only `username`, `password`, and `totp`, and the same field must not appear in both groups; only `browser` runtime commands can declare `secrets`. Undeclared fields cannot be read via `ctx.secrets`; see [`Auth.md`](./Auth.md#_4-1-declare-credential-dependencies-manifest-json) for details.
 
 `id`, `domain`, and `action` are system-maintained fields, automatically injected by `command create`, and do not need to be filled in during the draft stage. `requiresBrowser` is automatically derived by `command draft` and `capture new` based on the selected runtime, and usually does not need to be manually modified.
 
@@ -266,7 +269,7 @@ websculpt command draft <domain> <action> [options]
 
 **Key behaviors**
 
-- Reserved domains (`command`, `config`, `skill`, `daemon`, `capture`, `scope`, `explore`) return error `RESERVED_DOMAIN`; target directory already exists without `--force` returns error `ALREADY_EXISTS`
+- Reserved domains (`command`, `config`, `skill`, `daemon`, `capture`, `scope`, `explore`, `secret`) return error `RESERVED_DOMAIN`; target directory already exists without `--force` returns error `ALREADY_EXISTS`
 - Generates `manifest.json` (without `id`/`domain`/`action`), entry file, `README.md`, `context.md`
 - `shell`/`python` runtimes trigger `RUNTIME_NOT_EXECUTABLE` warning (not executable)
 
@@ -421,7 +424,7 @@ websculpt command import --from <dir> [--force] [--dry-run]
 - If `index.json` exists, its `commands` array must exactly match the actual directories under `commands/`; otherwise returns error `INDEX_MISMATCH`
 - If `index.json` does not exist, import discovers commands by scanning `commands/` directly
 - Runs L1–L3 layered validation on all commands before writing: any validation failure aborts the entire import with zero side effects, returning `VALIDATION_ERROR` with per-command error details
-- Reserved domain commands (`command`, `config`, `skill`, `daemon`, `capture`, `scope`, `explore`) are rejected during validation
+- Reserved domain commands (`command`, `config`, `skill`, `daemon`, `capture`, `scope`, `explore`, `secret`) are rejected during validation
 - Existing user commands: skipped by default (status `skipped`), overwritten with `--force` (status `overwritten`)
 - A new version is fully written before it replaces the old one; a failed commit leaves the old version intact and restores it when possible
 - A batch stops after the first write failure: completed commands keep their actual status, the failing command is marked `failed`, and unprocessed commands are marked `not_attempted`; the response includes the complete `results`, with `success: false` and the top-level code `IMPORT_ERROR`
@@ -687,6 +690,57 @@ websculpt scope remove <identifier>
 
 - Operates on the **nearest** scope found by upward traversal
 - Returns error `NO_SCOPE_FOUND` when no scope exists
+
+---
+
+### 4.8 `secret`
+
+Manage KeePassXC credential self-checks and inventory queries. Credentials themselves are entered in the KeePassXC client; `secret` is read-only and does not write to the vault. For the full contract, see [`Auth.md`](./Auth.md#_6-credential-command-and-error-code-reference).
+
+#### `secret list`
+
+List the domains and field names entered in the password vault, without outputting any field values. Outputs human-readable text by default; `-f json` outputs structured results.
+
+```bash
+websculpt secret list
+websculpt -f json secret list
+```
+
+**Output**
+
+- human: one line per domain, in the form `<domain>: <field-names>`
+- JSON: `{ "success": true, "backend": "keepassxc", "entries": [{ "domain": "github", "fields": ["username", "password", "totp"] }] }`
+
+Results are sorted by domain lexicographically, and fields are output in the fixed order `username`, `password`, `totp`.
+
+---
+
+#### `secret check [domain]`
+
+Verify that the credential backend is available and reconcile the `secrets.required` fields declared by effective commands.
+
+```bash
+websculpt secret check
+websculpt secret check github
+```
+
+| Argument | Description |
+|------|------|
+| `[domain]` | Optional; check only the unique entry with the same title for the given domain and its declared required fields |
+
+**Check scope**
+
+- When `domain` is omitted, check the complete effective registry; this is **not** affected by the current project scope filter. See [`Auth.md`](./Auth.md#_6-credential-command-and-error-code-reference) for the full scope and output contract.
+- When `domain` is given, check the unique entry with the same title in the vault; if any effective command declares required fields for that domain, validate those fields as well.
+
+**Key behaviors**
+
+- When a domain's record or required fields are missing, continue checking other domains and finally return `SECRET_NOT_FOUND`; `results` keeps per-domain status and includes the `missing` field list when applicable.
+- When the vault is unavailable (not configured, `keepassxc-cli` missing, or `.kdbx` / `.keyx` unreadable or unable to unlock), stop checking and return `SECRETS_UNAVAILABLE`.
+- When an effective command contains an invalid `secrets` declaration (illegal field, duplicate declaration, or wrong structure), return `VALIDATION_ERROR` and point at the corresponding command; when `domain` is given, only that domain's declarations are validated.
+- Returns `success: true` only when all checks pass; a missing `optional` field does not cause failure.
+
+---
 
 ## 5. Usage Examples
 

@@ -70,6 +70,14 @@ describe("handleCommandDraft", () => {
 		}
 	});
 
+	it("rejects reserved domain 'secret'", async () => {
+		const result = await handleCommandDraft("secret", "test", {});
+		expect(result.success).toBe(false);
+		if (!result.success) {
+			expect(result.error.code).toBe("RESERVED_DOMAIN");
+		}
+	});
+
 	it("generates structured README.md and context.md templates", async () => {
 		const result = await handleCommandDraft("test-domain", "test-action", { force: true });
 		expect(result.success).toBe(true);

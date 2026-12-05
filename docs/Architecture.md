@@ -187,7 +187,7 @@ Builtin 命令的物理位置在 `src/cli/builtin/<domain>/<action>/`，结构�
 
 CLI 是命令的发现、管理与生命周期入口，面向人类用户和 AI 提供同一套界面。
 
-- **Meta 命令**：管理 CLI 本身和命令库。包括 `command`、`config`、`daemon`、`explore`、`scope`、`skill`、`capture`。
+- **Meta 命令**：管理 CLI 本身和命令库。包括 `command`、`config`、`daemon`、`explore`、`scope`、`secret`、`skill`、`capture`。
 - **扩展命令**：可复用的信息获取工作流。Meta 不可被覆盖，防止扩展命令破坏核心管理能力。
 
 ### 5.2 查找优先级
@@ -224,6 +224,12 @@ WebSculpt 当前支持四种运行时：
 
 daemon 集中管理浏览器资源，负责内存监控、执行次数阈值触发自动重启、metrics 与日志持久化。详见 [`Daemon.md`](./Daemon.md)。
 
+### 6.1 凭据读取（`src/infra/secrets/`）
+
+凭据读取由 `src/infra/secrets/` 提供，按职责拆分为若干模块：`config` 严格解析 `secrets` 配置，`process` 封装子进程的参数、超时、取消与输出上限，`keepassxc` 是唯一了解 `keepassxc-cli` 参数与输出格式的 adapter，`service` 组合配置与后端并提供条目清单与声明字段读取，`redaction` 创建执行级脱敏器。该模块不依赖 CLI 或 daemon 模块；CLI 的 `secret` 命令与 daemon 各自创建 service 实例，共享的是代码与错误语义，而不是密码库或明文缓存。
+
+运行时对凭据只做声明式读取、短期持有和结构化出口脱敏，不构成针对恶意命令的凭据沙箱，也不承诺防御命令主动打印、写文件或联网外泄。详见 [`Auth-Design.md`](./Auth-Design.md)。
+
 ---
 
 ## 7. 目录规划
@@ -249,6 +255,7 @@ WebSculpt/
 │   │   └── shared/             # 协议定义与跨进程共享路径
 │   ├── types/                  # 跨层共享 TypeScript 类型定义
 │   └── infra/                  # 基础设施工具：用户目录路径、配置与日志读写
+│       └── secrets/            # 凭据配置解析、KeePassXC adapter、服务与脱敏
 ├── skills/                     # Agent skill 交付物
 │   ├── websculpt-explore/      # 探索阶段 skill（含 access 参考）
 │   └── websculpt-capture/      # 沉淀阶段 skill（含编写契约）

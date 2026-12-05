@@ -77,7 +77,8 @@ interface SocketResponse {
 ### 3.3 主要方法
 
 - `run`：执行命令
-  - 参数：`{ commandPath: string, params: Record<string, string> }`
+  - 参数：`{ commandPath: string, params: Record<string, string>, cwd?: string, command: { domain: string, action: string, secrets?: { required?: string[], optional?: string[] } } }`
+  - `command` 仅携带 domain、action 与 secrets 声明等非敏感元数据；凭据值、密码库内容与解锁材料不经过 IPC
   - 成功返回：协议层包装为 `{ success: true, data: unknown }`，客户端解包后返回 `data`
 - `health`：查询 daemon 健康状态，无需参数
 - `stop`：请求优雅关闭，返回 `{ shuttingDown: true }`，无需参数
@@ -164,6 +165,26 @@ daemon 内部通过 browser-manager 维护单一浏览器 CDP 连接（`chromium
 - 命令执行超过 20 分钟时，daemon 关闭对应页面并返回 `COMMAND_TIMEOUT`，随后释放会话。
 - IPC 客户端 socket 在命令完成前关闭时，daemon 会向该 socket 上仍在运行的请求发送取消信号并关闭对应页面。依赖页面的 Playwright 操作会因此终止；待命令处理函数退出后，会话与页面资源被释放。
 - 断连产生的内部错误码为 `CLIENT_DISCONNECTED`。由于客户端连接此时已经关闭，该错误通常只出现在 daemon 日志中，不会再通过原 socket 返回给客户端。
+
+### 4.5 认证执行与凭据
+
+browser 执行请求除命令路径与参数外，还携带 `command: { domain, action, secrets? }` 元数据；凭据值与密码库内容不经 CLI 与 daemon 之间的 IPC 传输。
+
+当命令声明 `secrets` 时，daemon 通过 handler 的可选第 4 参数 `ctx` 提供 `ctx.secrets.get(field)`：
+
+- 仅在第一次 `get()` 时读取凭据配置并解锁当前 domain 的已声明字段；同一命令内重复读取复用缓存或进行中的读取，命令结束后丢弃引用，不跨命令保留明文。
+- 未声明字段在启动后端前以 `COMMAND_EXECUTION_ERROR` 拒绝；`optional` 字段缺失返回 `undefined`，`required` 字段缺失返回 `SECRET_NOT_FOUND`。
+- 未声明 `secrets` 的命令不注入 `ctx.secrets`；既有三参数 handler 不受影响。
+
+执行策略：
+
+- action 为 `login` 的页签视为认证专用页签：无论成功、抛错、超时还是客户端断连，均直接关闭，不回到页面池；普通命令继续复用页面池。
+- 同一 domain 的 `login` 串行执行；不同 domain 的 login 与普通命令按现有限流规则并发。排队请求计入 active session 容量，并在出队后、获取页面前重新检查页面数上限。
+
+出口脱敏：
+
+- 命令的 `data` 与捕获的 `error` 在离开 daemon 前，按本次实际读取的 `password` / `totp` 值替换为 `***`；`username` 按账号标识保留。
+- 错误扩展字段按白名单传递：`SECRET_NOT_FOUND` 仅额外保留 `domain` / `field`；`SECRETS_UNAVAILABLE` 仅在 message 中携带脱敏诊断，不增加扩展字段；其他错误默认仅 `code` / `message`。
 
 ---
 
