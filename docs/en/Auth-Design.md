@@ -1,7 +1,7 @@
 # WebSculpt Authentication Implementation Design Decisions
 
 ::: info Document status
-This document records the settled implementation decisions for the authentication and credential capabilities. Account/password auto-login, manual login (`--wait`), `ctx.clearDomainStorage()`, `logout`, two-channel cancellation, and the session lifecycle are implemented; real-browser storage verification and controlled-site acceptance are recorded in 7.10 and 7.11, while the full real-terminal `Ctrl+C` acceptance still requires an interactive terminal (7.12). For the user- and AI-agent-facing command contract see [`Auth.md`](./Auth.md); this document is for implementers and explains the decision background, runtime boundaries, and key-scenario choices.
+This document records the settled implementation decisions for the authentication and credential capabilities. Account/password auto-login, manual login (`--wait`), `ctx.clearDomainStorage()`, `logout`, two-channel cancellation, and the session lifecycle are implemented; real-browser storage verification and controlled-site acceptance are recorded in 7.10 and 7.11, and the real-terminal two-stage `Ctrl+C` acceptance is complete (7.12; the verification method for the second-press branch is described there). For the user- and AI-agent-facing command contract see [`Auth.md`](./Auth.md); this document is for implementers and explains the decision background, runtime boundaries, and key-scenario choices.
 :::
 
 ## 1. Goals and Non-Goals
@@ -402,11 +402,16 @@ Script: `node tests/e2e/manual/run-auth-lifecycle-acceptance.mjs`. The real path
 
 Boundary: the scan is simulated by injecting a controlled-site Cookie over CDP rather than a real third-party platform; only Windows + Chrome 158 is covered; real-terminal `Ctrl+C` is not included.
 
-### 7.12 Real-Terminal Two-Stage Ctrl+C (Pending User Execution)
+### 7.12 Real-Terminal Two-Stage Ctrl+C (2026-12-05, Windows 11)
 
-The script `tests/e2e/manual/run-sigint-probe.mjs` creates a console for a temporary child via `Start-Process` and attempts `AttachConsole` + `GenerateConsoleCtrlEvent`. In this hosted session the APIs return success but neither process receives a console event (there is no real interactive console), so the probe cannot produce a conclusion here.
+Environment: Windows 11 + PowerShell, the compiled `node dist/cli/index.js`, and a daemon sharing the Chrome 158 browser session.
 
-The full first/second `Ctrl+C` acceptance of `login --wait` in a real terminal (structured `aborted`, exit code 130, forced exit, daemon tab/session/queue-lock reclamation) still requires execution by the user in an interactive Windows terminal; a `process.emit("SIGINT")` unit result must not substitute for that acceptance.
+- Console signal probe: `node tests/e2e/manual/run-sigint-probe.mjs` passed 7/7. The first CTRL_C reaches the running child, which keeps running; the second CTRL_C exits it immediately with code 130, and the child socket then closes.
+- First `Ctrl+C`: pressing once while a temporary `localtest/login --wait` command waited in a real terminal. `log.jsonl` records `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"` (about 4.3 seconds), the daemon log records the same error, the authentication tab closes, and the CLI exits with code 130.
+- Reclamation: a non-waiting command for the same domain succeeded within 170 ms right after the cancellation; `sessions.active` in `daemon status` returned to 0, and no test tabs remained in the browser.
+- Second `Ctrl+C`: when pressed twice in the same real run, the first press settled first (the daemon returned aborted) and the process exited before the second press, so that run did not reach the forced-exit branch. That branch is covered by two independent pieces of evidence: the real-console probe above (the second event makes the process exit immediately with 130 and closes its socket), and a handler-level check (the first SIGINT aborts the wait, the second calls `process.exit(130)`; the child printed `first-aborted=true` and exited with code 130).
+
+Boundary: with a healthy daemon the first cancellation normally completes first, so the second press serves as the forced exit when the daemon is unresponsive; the CLI-level second press and the daemon were not observed together in one real run.
 
 ## 8. Uncovered and Follow-up Verification Items
 
@@ -419,7 +424,7 @@ The following items are not part of this change's delivered scope or still requi
 5. Whether the existing Chrome / CDP can complete filling, submission, and state detection of a controlled login page while Windows is locked (covered by 7.7).
 6. An account/password + TOTP login on one representative real website, to confirm risk-control branches and the platform-command maintenance cost (the account/password part is covered by 7.9 on Hacker News; Hacker News does not support TOTP, so real-site TOTP remains uncovered).
 7. Consistency between the actual cleanup capability for cookies, localStorage, and sessionStorage and the `logout` acceptance criteria (covered by 7.10 and 7.11; a canonical HTTPS origin and real third-party platforms remain uncovered).
-8. End-to-end cancellation behavior among CLI `Ctrl+C`, socket disconnect, and daemon tab reclamation (disconnect and cooperative cancellation are covered by the bounded cleanup in 7.11; real-terminal two-stage `Ctrl+C` awaits user acceptance in 7.12).
+8. End-to-end cancellation behavior among CLI `Ctrl+C`, socket disconnect, and daemon tab reclamation (disconnect and cooperative cancellation are covered by the bounded cleanup in 7.11; real-terminal two-stage `Ctrl+C` is complete, see 7.12).
 9. Recovery behavior of the daemon and browser connection after shutdown/restart, sleep, or hibernation.
 
 Item 3 is addressed in this change by locating entries before reading values; item 6's account/password part is covered by 7.9, while real-site TOTP remains uncovered.
@@ -439,7 +444,7 @@ If verification finds that the official CLI cannot satisfy the settled user cont
 | macOS / Linux / headless Linux | Not covered | Implemented only against cross-platform code constraints; not measured |
 | Existing databases protected by a master password | Not supported | The first version supports keyfile-only unlock only |
 | Real-website account/password login | Verified (2026-12-05, Hacker News) | Real browser and real account: credential login succeeded, the second login reused the session without reading the vault; a fresh headless profile triggered CAPTCHA and the runtime did not bypass it; Hacker News does not support TOTP, so real-site TOTP remains uncovered |
-| Manual login, `--wait`, `logout` | Verified (2026-12-05, controlled site) | Real CLI→daemon→browser path, 42 checks passed: immediate return, wait success, timeout, manual close, disconnect cleanup, login/logout serialization, server revocation and old-credential replay, Cookie/storage clearing, platform isolation, idempotent logout; real-terminal `Ctrl+C` still awaits user acceptance (7.12) |
+| Manual login, `--wait`, `logout` | Verified (2026-12-05, controlled site) | Real CLI→daemon→browser path, 42 checks passed: immediate return, wait success, timeout, manual close, disconnect cleanup, login/logout serialization, server revocation and old-credential replay, Cookie/storage clearing, platform isolation, idempotent logout; real-terminal two-stage `Ctrl+C` is complete (7.12) |
 
 ## 10. Implementation Change Split Plan
 

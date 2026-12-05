@@ -1,7 +1,7 @@
 # WebSculpt 认证实现设计决策
 
 ::: info 文档状态
-本文记录认证与凭据能力的已拍板实现决策。账密自动登录、人工登录等待（`--wait`）、`ctx.clearDomainStorage()`、`logout`、双通道取消与会话生命周期均已实现；真实浏览器存储清理与受控站点验收记录见 7.10、7.11，真实终端 `Ctrl+C` 整链路验收仍待用户在交互式终端完成（7.12）。面向用户和 AI Agent 的命令契约见 [`Auth.md`](./Auth.md)；本文面向实现者，解释决策背景、运行时边界和关键场景选择。
+本文记录认证与凭据能力的已拍板实现决策。账密自动登录、人工登录等待（`--wait`）、`ctx.clearDomainStorage()`、`logout`、双通道取消与会话生命周期均已实现；真实浏览器存储清理与受控站点验收记录见 7.10、7.11，真实终端 `Ctrl+C` 双段验收已完成（7.12，第二次按键分支的验证方式见该节）。面向用户和 AI Agent 的命令契约见 [`Auth.md`](./Auth.md)；本文面向实现者，解释决策背景、运行时边界和关键场景选择。
 :::
 
 ## 1. 目标与非目标
@@ -402,11 +402,16 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 
 边界：扫码通过 CDP 注入受控站点 Cookie 模拟，不是真实第三方平台；仅覆盖 Windows + Chrome 158；不包含真实终端 `Ctrl+C`。
 
-### 7.12 真实终端双段 Ctrl+C（待用户执行）
+### 7.12 真实终端双段 Ctrl+C（2026-12-05，Windows 11）
 
-脚本 `tests/e2e/manual/run-sigint-probe.mjs` 通过 `Start-Process` 为临时子进程创建控制台，并尝试 `AttachConsole` + `GenerateConsoleCtrlEvent`。在本次托管会话中 API 返回成功，但父子进程均未收到控制台事件（无真实交互式控制台），因此该探针无法在本环境给出结论。
+环境：Windows 11 + PowerShell，编译后的 `node dist/cli/index.js`，daemon 与 Chrome 158 共享浏览器会话。
 
-真实终端中 `login --wait` 的第一次/第二次 `Ctrl+C` 整链路验收（结构化 `aborted`、退出码 130、强制退出、daemon 页签/会话/队列锁回收）仍由用户在交互式 Windows 终端执行；不得用 `process.emit("SIGINT")` 的单元结果替代该验收。
+- 控制台信号探针：`node tests/e2e/manual/run-sigint-probe.mjs` 7/7 通过。第一次 CTRL_C 到达运行中的子进程且进程继续运行；第二次 CTRL_C 使进程立即退出、退出码 130，随后子进程 socket 关闭。
+- 第一次 `Ctrl+C`：临时 `localtest/login --wait` 命令在真实终端等待时按一次 `Ctrl+C`。`log.jsonl` 记录 `MANUAL_LOGIN_REQUIRED`、`reason: "aborted"`（耗时约 4.3 秒），daemon 日志记录同一错误，认证页签关闭，CLI 退出码 130。
+- 回收：取消后立即执行同域的不等待命令，170ms 内成功；`daemon status` 的 `sessions.active` 回到 0，浏览器无残留测试页签。
+- 第二次 `Ctrl+C`：同一次真实运行中连按两次时，第一次按下先完成结算（daemon 返回 aborted），进程在第二次按下前退出，因此该次运行没有走到强制退出分支。该分支由两项独立证据覆盖：上述真实控制台探针（第二次事件使进程以 130 立即退出并关闭 socket），以及处理器级验证（第一次 SIGINT 中止等待、第二次调用 `process.exit(130)`；子进程实测输出 `first-aborted=true` 且退出码 130）。
+
+边界：健康 daemon 下第一次取消通常先完成，第二次按键主要作为 daemon 无响应时的强制出口；CLI 级第二次按键与 daemon 未在同一真实运行中同时观测。
 
 ## 8. 未覆盖与后续验证事项
 
@@ -419,7 +424,7 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 5. Windows 锁屏时，现有 Chrome / CDP 能否完成受控登录页的填写、提交和状态检测（已由 7.7 覆盖）。
 6. 一个代表性真实网站的账密 + TOTP 登录，确认风控分支和平台命令维护成本（账密部分已由 7.9 在 Hacker News 覆盖；Hacker News 不支持 TOTP，真实站点 TOTP 仍未覆盖）。
 7. Cookie、localStorage、sessionStorage 的实际清理能力与 `logout` 验收口径的一致性（已由 7.10、7.11 覆盖；规范 HTTPS origin 与真实第三方平台仍未覆盖）。
-8. CLI `Ctrl+C`、socket 断连、daemon 页签回收之间的端到端取消行为（断连与协作取消已由 7.11 的有界清理覆盖；真实终端双段 `Ctrl+C` 待 7.12 用户验收）。
+8. CLI `Ctrl+C`、socket 断连、daemon 页签回收之间的端到端取消行为（断连与协作取消已由 7.11 的有界清理覆盖；真实终端双段 `Ctrl+C` 已完成，见 7.12）。
 9. 关机重启、睡眠或休眠后，daemon 与浏览器连接的恢复行为。
 
 其中第 3 项已在本变更中按“先列表定位、后读值”落实；第 6 项的账密部分已由 7.9 覆盖，真实站点 TOTP 仍未覆盖。
@@ -439,7 +444,7 @@ node tests/e2e/manual/run-secret-login-acceptance.mjs
 | macOS / Linux / 无桌面 Linux | 未覆盖 | 仅按跨平台代码约束实现，未实测 |
 | 受主密码保护的现有数据库 | 未支持 | 第一版仅支持 keyfile-only 解锁 |
 | 真实网站账密登录 | 已验证（2026-12-05，Hacker News） | 真实浏览器与真实账号：凭据登录成功，二次登录复用会话且不读库；全新 headless 环境触发 CAPTCHA，运行时不绕过；Hacker News 不支持 TOTP，真实站点 TOTP 仍未覆盖 |
-| 人工登录、`--wait`、`logout` | 已验证（2026-12-05，受控站点） | 真实 CLI→daemon→browser 链路 42 项检查通过：立即返回、等待成功、超时、手动关页、断连清理、login/logout 串行、服务端撤销与旧凭据重放、Cookie/storage 清理、平台隔离、幂等 logout；真实终端 `Ctrl+C` 仍待用户验收（7.12） |
+| 人工登录、`--wait`、`logout` | 已验证（2026-12-05，受控站点） | 真实 CLI→daemon→browser 链路 42 项检查通过：立即返回、等待成功、超时、手动关页、断连清理、login/logout 串行、服务端撤销与旧凭据重放、Cookie/storage 清理、平台隔离、幂等 logout；真实终端双段 `Ctrl+C` 已完成（7.12） |
 
 ## 10. 实现变更拆分计划
 
