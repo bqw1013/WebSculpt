@@ -181,7 +181,7 @@ When limits are reached, the daemon does not queue requests but returns errors d
 
 In addition to the command path and parameters, a browser execution request carries `command: { domain, action, secrets? }` metadata; credential values and vault contents never cross IPC between the CLI and daemon.
 
-When a command declares `secrets`, the daemon provides `ctx.secrets.get(field)` through the handler's optional fourth parameter `ctx`:
+The daemon provides runtime authentication utilities through the handler's optional fourth parameter `ctx` (`ctx.waitUntil`, `ctx.clearDomainStorage`, and `ctx.secrets.get(field)` injected on demand when `secrets` is declared):
 
 - The credential configuration is read and the declared fields of the current domain are unlocked only on the first `get()`; repeated reads within one command reuse the cache or the in-flight read, and references are dropped after the command ends, so plaintext is never retained across commands.
 - Undeclared fields are rejected with `COMMAND_EXECUTION_ERROR` before the backend starts; a missing `optional` field returns `undefined`, and a missing `required` field returns `SECRET_NOT_FOUND`.
@@ -246,7 +246,7 @@ After accumulating 2000 command executions, the daemon is marked as `restartPend
 | `COMMAND_TIMEOUT` | Command execution timeout (20 minutes) |
 | `CLIENT_DISCONNECTED` | Client socket closed before command completion; normally recorded only in daemon logs |
 | `COMMAND_CANCELLED` | A run other than `login --wait` was cooperatively cancelled by the caller via `cancel` |
-| `MANUAL_LOGIN_REQUIRED` | A manual wait did not complete; carries `loginUrl` / `reason` |
+| `MANUAL_LOGIN_REQUIRED` | Manual login is required or a manual wait did not complete; carries `loginUrl` and optional `reason` |
 | `DUPLICATE_REQUEST_ID` | A request ID reused by an active run on the same connection |
 | `BROWSER_ATTACH_REQUIRED` | Need to attach to an existing CDP session |
 

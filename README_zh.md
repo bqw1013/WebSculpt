@@ -195,7 +195,7 @@ WebSculpt 提供四个 Skill，交付给用户的 Agent，覆盖命令的完整�
 
 WebSculpt 有两类命令：
 
-- **元命令**（Meta）：管理 CLI 本身和命令库，如 `explore`、`capture`、`command`、`skill`、`scope`。系统内置，不可被覆盖。
+- **元命令**（Meta）：管理 CLI 本身和命令库，如 `explore`、`capture`、`command`、`skill`、`scope`、`secret`。系统内置，不可被覆盖。
 - **扩展命令**：可复用的信息获取工作流，按 `domain/action` 调用（如 `zhihu/get-hot`）。又分为：
   - **内置命令**（Builtin）：随 WebSculpt 分发
   - **用户命令**（User）：由 Agent 沉淀到 `~/.websculpt/commands/`。User 优先级高于 Builtin，同名时自动覆盖。
@@ -219,7 +219,7 @@ WebSculpt 有两类命令：
 | `node` | CLI 进程直接导入命令模块 | HTTP 请求、公开 API、数据清洗 |
 | `browser` | 后台 daemon 进程通过 Playwright 连接 Chrome | DOM 操作、页面导航、需要登录态 |
 
-Browser 运行时复用当前打开的 Chrome 登录态和 Cookie，Agent 不需要接触用户的账号密码。
+Browser 运行时复用当前打开的 Chrome 登录态和 Cookie，并支持通过本地 KeePassXC 密码库自动续登（详见 [docs/Auth.md](docs/Auth.md)），Agent 全程不接触明文密码。
 
 ### 3.4 命令库管理
 
@@ -308,6 +308,7 @@ Maintain 不另造机制——它本质上是带有初始上下文的 Capture �
 
 **使用**
 - [`docs/CLI.md`](docs/CLI.md) — 所有命令的用法、参数和输出契约
+- [`docs/Auth.md`](docs/Auth.md) — 多平台登录态管理、KeePassXC 凭据隔离与认证命令契约
 
 **设计与实现**
 - [`docs/Capture.md`](docs/Capture.md) — 沉淀工作流：六 Artifact 流水线、状态机、硬门槛安装

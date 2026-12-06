@@ -181,7 +181,7 @@ daemon 内部通过 browser-manager 维护单一浏览器 CDP 连接（`chromium
 
 browser 执行请求除命令路径与参数外，还携带 `command: { domain, action, secrets? }` 元数据；凭据值与密码库内容不经 CLI 与 daemon 之间的 IPC 传输。
 
-当命令声明 `secrets` 时，daemon 通过 handler 的可选第 4 参数 `ctx` 提供 `ctx.secrets.get(field)`：
+daemon 通过 handler 的可选第 4 参数 `ctx` 提供运行时认证工具（`ctx.waitUntil`、`ctx.clearDomainStorage`，以及在声明 `secrets` 时按需注入的 `ctx.secrets.get(field)`）：
 
 - 仅在第一次 `get()` 时读取凭据配置并解锁当前 domain 的已声明字段；同一命令内重复读取复用缓存或进行中的读取，命令结束后丢弃引用，不跨命令保留明文。
 - 未声明字段在启动后端前以 `COMMAND_EXECUTION_ERROR` 拒绝；`optional` 字段缺失返回 `undefined`，`required` 字段缺失返回 `SECRET_NOT_FOUND`。
@@ -246,7 +246,7 @@ browser 执行请求除命令路径与参数外，还携带 `command: { domain, 
 | `COMMAND_TIMEOUT` | 命令执行超时（20 分钟） |
 | `CLIENT_DISCONNECTED` | 命令完成前客户端 socket 已关闭；通常只记录在 daemon 日志中 |
 | `COMMAND_CANCELLED` | 非 `login --wait` 的 run 被调用方通过 `cancel` 协作取消 |
-| `MANUAL_LOGIN_REQUIRED` | 人工等待未完成；附带 `loginUrl` / `reason` |
+| `MANUAL_LOGIN_REQUIRED` | 需要人工登录或人工等待未完成；附带 `loginUrl` 及可选的 `reason` |
 | `DUPLICATE_REQUEST_ID` | 同一连接上活跃 run 的请求 ID 重复 |
 | `BROWSER_ATTACH_REQUIRED` | 需要附加到现有 CDP 会话 |
 

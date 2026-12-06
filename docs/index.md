@@ -10,6 +10,7 @@
 - [架构](Architecture.md) — 四层架构、运行时模型与目录规划，面向开发者
 - [Capture](Capture.md) — 沉淀工作流的设计意图、六 Artifact 流水线、状态机与硬门槛
 - [Daemon](Daemon.md) — 后台浏览器进程、IPC 协议与资源管理
+- [认证与凭据](Auth.md) — 多平台登录态管理、KeePassXC 凭据隔离与认证命令契约
 
 ## 安装
 

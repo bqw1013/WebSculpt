@@ -184,7 +184,7 @@ backend: keepassxc (ready)
 | **`optional`** | 未填不算缺失 | 读不到返回 `undefined` |
 | **未声明** | 不检查 | 无权读取（未写 `secrets` 时不注入 `ctx.secrets`） |
 
-`command validate`、`command create`、`command import` 与 `capture validate` 共用同一套 L3 校验：浏览器命令中可静态识别的单双引号读取（如 `ctx.secrets.get("password")`）若未在 `required` 或 `optional` 中声明，会返回 `UNDECLARED_SECRET`。模板字符串、转义字段、动态表达式、方括号访问以及把 `ctx.secrets` 赋给别名的写法不参与静态推断，仍由运行时按声明放行或拒绝。
+校验命令时会静态检查字面量 `ctx.secrets.get("...")` 是否已在 `secrets` 中声明，未声明报错 `UNDECLARED_SECRET`；动态写法由运行时按声明校验。
 
 需要无值开关的命令（如人工登录的 `wait`）在 `parameters` 中显式声明 `type`：
 
@@ -194,9 +194,8 @@ backend: keepassxc (ready)
 ]
 ```
 
-- `type` 仅接受 `"string"` 或 `"boolean"`；省略时保持原有的值参数行为（`--name <value>`）。
-- boolean 参数省略时，handler 收到的值为 `"false"`（即使未声明 default）；声明 default 时必须是 JSON boolean。
-- 既有未声明 `type` 的参数无需迁移；已有 boolean default 但未声明 `type` 的参数仍按值参数处理。已声明 `type: "integer"` 等其他值的参数需改为 `"string"`，否则校验返回 `INVALID_PARAM_TYPE`。
+- `type` 仅接受 `"string"` 或 `"boolean"`，声明其他值会返回 `INVALID_PARAM_TYPE`；省略时按值参数（`--name <value>`）处理。
+- `type: "boolean"` 的参数省略时，handler 收到的值为 `"false"`；若声明 `default`，必须是 JSON boolean。
 
 ### 4.2 运行时工具接口（`ctx`）
 
@@ -222,7 +221,10 @@ export default async (page, params, cwd, ctx) => {
 | `ctx.waitUntil(check, options?)` | 扫码等交互式等待 | 立即首检、检测不重叠；统一监听超时、协作取消与手动关页。等待本身不关闭页面，`login` 页签由执行器在任意退出路径关闭 |
 | `ctx.clearDomainStorage(domains)` | `logout` 清理本地会话 | Cookie domain 精确匹配；仅清理可定位 origin 的 localStorage 与当前注入页的 sessionStorage，不影响其他平台及共享主账号 |
 
-`ctx.waitUntil()` 默认超时 120 秒、间隔 1 秒；`timeoutMs` 与 `intervalMs` 必须为有限正数。检测抛出的异常按原错误传播，不会被当成未登录、超时或关页。`ctx.clearDomainStorage()` 按 Cookie domain 精确清理（大小写不敏感，`github.com` 与 `.github.com` 是两个独立目标），localStorage 清理标准 HTTPS origin（`https://<hostname>`）与当前页 origin，sessionStorage 只在同一个页面任务中确认 hostname 精确匹配后清理；不承诺清除其他页签、所有子域、IndexedDB 或 Service Worker。无效输入会在修改任何存储前报错。
+补充边界：
+
+- `ctx.waitUntil()` 的 `timeoutMs` / `intervalMs` 须为有限正数；`check` 抛出的异常原样传播，不会转为未登录、超时或关页。
+- `ctx.clearDomainStorage()` 的 Cookie domain 大小写不敏感（`github.com` 与 `.github.com` 互不包含），不清除 IndexedDB 或 Service Worker；无效输入在修改任何存储前即报错。
 
 ### 4.3 典型命令示例
 

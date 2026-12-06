@@ -10,6 +10,7 @@ The system runs a three-stage loop of **explore → capture → command**: explo
 - [Architecture](Architecture.md) — Four-layer architecture, runtime model, and directory layout
 - [Capture](Capture.md) — Design intent of the distillation workflow: six-artifact pipeline, state machine, hard gates
 - [Daemon](Daemon.md) — Background browser process, IPC protocol, and resource management
+- [Authentication and Credentials](Auth.md) — Multi-platform login-state management, KeePassXC credential isolation, and authentication command contracts
 
 ## Install
 

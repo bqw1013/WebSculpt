@@ -195,7 +195,7 @@ In addition, the `websculpt/` and `websculpt-en/` directories at the repository 
 
 WebSculpt has two types of commands:
 
-- **Meta commands**: Manage the CLI and command library, such as `explore`, `capture`, `command`, `skill`, `scope`. Built into the system, cannot be overridden.
+- **Meta commands**: Manage the CLI and command library, such as `explore`, `capture`, `command`, `skill`, `scope`, `secret`. Built into the system, cannot be overridden.
 - **Extended commands**: Reusable information retrieval workflows, invoked by `domain/action` (e.g., `github/get-trending`). Further divided into:
   - **Builtin commands**: Distributed with WebSculpt
   - **User commands**: Distilled by the Agent into `~/.websculpt/commands/`. User commands take priority over Builtin, automatically overriding on name collision.
@@ -219,7 +219,7 @@ Extended commands support two runtimes:
 | `node` | CLI process directly imports the command module | HTTP requests, public APIs, data cleansing |
 | `browser` | Background daemon process connects to Chrome via Playwright | DOM manipulation, page navigation, login state |
 
-The browser runtime reuses the login state and cookies of the currently open Chrome. The Agent never touches your credentials.
+The browser runtime reuses the login state and cookies of the currently open Chrome and supports silent renewal via a local KeePassXC vault (see [docs/en/Auth.md](docs/en/Auth.md)); the Agent never touches plaintext passwords.
 
 ### 3.4 Command Library Management
 
@@ -308,6 +308,7 @@ Maintain doesn't invent a separate mechanism — it's essentially a Capture work
 
 **Usage**
 - [`docs/CLI.md`](docs/CLI.md) — Usage, parameters, and output contracts for all commands
+- [`docs/en/Auth.md`](docs/en/Auth.md) — Multi-platform login-state management, KeePassXC credential isolation, and authentication command contracts
 
 **Design and Implementation**
 - [`docs/Capture.md`](docs/Capture.md) — Distillation workflow: six-artifact pipeline, state machine, hard-gate installation

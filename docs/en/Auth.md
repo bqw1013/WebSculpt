@@ -184,7 +184,7 @@ A command that needs to read the password vault declares the required fields via
 | **`optional`** | Empty is not treated as missing | Returns `undefined` when unreadable |
 | **Undeclared** | Not checked | No read permission (`ctx.secrets` is not injected when `secrets` is absent) |
 
-`command validate`, `command create`, `command import`, and `capture validate` share the same L3 check: in browser commands, a simple, unescaped single- or double-quoted read such as `ctx.secrets.get("password")` that is not declared in `required` or `optional` returns `UNDECLARED_SECRET`. Template literals, escaped field names, dynamic expressions, bracket access, and aliasing `ctx.secrets` are outside static inference; the runtime still authorizes or rejects them against the declaration.
+Command validation statically checks literal `ctx.secrets.get("...")` calls against `secrets` and returns `UNDECLARED_SECRET` for undeclared fields; dynamic forms are authorized at runtime.
 
 Commands that need a valueless switch (such as the manual-login `wait`) declare `type` explicitly in `parameters`:
 
@@ -194,9 +194,8 @@ Commands that need a valueless switch (such as the manual-login `wait`) declare 
 ]
 ```
 
-- `type` accepts only `"string"` or `"boolean"`; when omitted, the existing value-option behavior (`--name <value>`) is preserved.
-- An omitted boolean reaches the handler as `"false"` even without a declared default; a declared default must be a JSON boolean.
-- Existing parameters without `type` need no migration; a parameter with a boolean default but no `type` still behaves as a value option. Parameters that declare `type: "integer"` or another unsupported value must change it to `"string"`; otherwise validation returns `INVALID_PARAM_TYPE`.
+- `type` accepts only `"string"` or `"boolean"` (other values return `INVALID_PARAM_TYPE`); when omitted, the parameter behaves as a value option (`--name <value>`).
+- An omitted `type: "boolean"` parameter reaches the handler as `"false"`; if `default` is declared, it must be a JSON boolean.
 
 ### 4.2 Runtime Utility Interface (`ctx`)
 
@@ -222,7 +221,10 @@ export default async (page, params, cwd, ctx) => {
 | `ctx.waitUntil(check, options?)` | Interactive waiting such as QR scan | Immediate first check without overlapping checks; watches timeout, cooperative cancellation, and manual close. The wait itself does not close the page; the executor closes `login` tabs on every exit path |
 | `ctx.clearDomainStorage(domains)` | `logout` local session cleanup | Exact Cookie domains; clears localStorage for locatable origins and sessionStorage for the current injected page only; does not affect other platforms or shared primary accounts |
 
-`ctx.waitUntil()` defaults to a 120-second timeout and a 1-second interval; `timeoutMs` and `intervalMs` must be finite positive numbers. Exceptions thrown by the check propagate unchanged and are never converted into logged-out, timeout, or closed-page results. `ctx.clearDomainStorage()` clears Cookie domains exactly (case-insensitive; `github.com` and `.github.com` are independent targets), clears localStorage for the canonical HTTPS origin (`https://<hostname>`) and the current page origin, and clears sessionStorage only after confirming an exact hostname match inside one page task; it does not promise to clear other tabs, all subdomains, IndexedDB, or Service Workers. Invalid input fails before any storage is modified.
+Additional boundaries:
+
+- `timeoutMs` and `intervalMs` in `ctx.waitUntil()` must be finite positive numbers; exceptions thrown by `check` propagate unchanged and are never converted into logged-out, timeout, or closed-page results.
+- Cookie domains in `ctx.clearDomainStorage()` are case-insensitive (`github.com` and `.github.com` are independent targets); IndexedDB and Service Workers are not cleared, and invalid input fails before any storage is modified.
 
 ### 4.3 Typical Command Examples
 
