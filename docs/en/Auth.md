@@ -1,10 +1,10 @@
 # WebSculpt Authentication and Credentials
 
 ::: info Implementation status
-`websculpt secret list/check`, `secrets` declarations, `ctx.secrets.get()`, account/password auto-login, manual login (`--wait`, `ctx.waitUntil()`), `ctx.clearDomainStorage()`, `logout`, session lifecycle, `Ctrl+C` cancellation, and secret redaction are implemented. Verified on Windows 11 with Chrome 158 against a controlled site; macOS, Linux, and other browser versions are not verified. See [`Auth-Design.md`](./Auth-Design.md) for implementation details and verification records.
+`websculpt secret list/check`, `secrets` declarations, `ctx.secrets.get()`, account/password auto-login, manual login (`--wait`, `ctx.waitUntil()`), `ctx.clearDomainStorage()`, `logout`, session lifecycle, `Ctrl+C` cancellation, and secret redaction are implemented. Verified on Windows 11 with Chrome 158 against a controlled site; macOS, Linux, and other browser versions are not verified.
 :::
 
-> This document is intended for WebSculpt users and AI agents. It describes the design boundaries of multi-platform login-state management, daily usage, environment preparation, the authentication command interface and authoring rules, and the CLI error-code contract. Implementers should also see the runtime decisions and key-scenario rules already settled in [`Auth-Design.md`](./Auth-Design.md).
+> This document is intended for WebSculpt users and AI agents. It describes the design boundaries of multi-platform login-state management, daily usage, environment preparation, the authentication command interface and authoring rules, and the CLI error-code contract.
 
 ---
 
@@ -111,12 +111,12 @@ WebSculpt does not open a fresh blank browser each time; it connects directly to
 
 If you only use login-free, SSO, or QR code platforms, preparing the browser is enough; if account/password auto-login is involved, use the local offline password manager [KeePassXC](https://keepassxc.org/) to hold accounts:
 
-1. **Install and create a vault**: install KeePassXC (make sure `keepassxc-cli` is available in the terminal `PATH`), and create a new `.kdbx` vault dedicated to automation.
-2. **Unlock with a keyfile only**: when setting up unlock credentials, leave the master password empty, check the keyfile option and generate a `.keyx`, and store it separately from and back up the `.kdbx`:
+1. **Install and create a vault**: install KeePassXC (make sure `keepassxc-cli` is available in the terminal `PATH`), and create a new `.kdbx` vault dedicated to automation. The desktop app is only needed to create and maintain entries; it does not need to stay open for daily logins.
+2. **Unlock with a keyfile only**: when setting up unlock credentials, leave the master password empty (existing vaults protected by a master password are not supported yet), check the keyfile option and generate a `.keyx`, and store it separately from and back up the `.kdbx`:
 
    ![KeePassXC keyfile unlock settings](../assets/keepass-keyfile-en.svg)
 
-3. **Enter accounts by command domain**: under the root directory or a custom group (e.g. `WebSculpt`), create one entry per platform, with the title matching the command domain `domain` (names must be unique within the directory), and fill in the username, password, and optional TOTP secret:
+3. **Enter accounts by command domain**: under the root directory or a custom group (e.g. `WebSculpt`), create one entry per platform, with the title matching the command domain `domain` (names must be unique within the directory), and fill in the username and password; if the site has 2FA enabled, use **Set up TOTP** on the entry to store the site's TOTP secret:
 
    ![KeePassXC dedicated vault structure](../assets/keepass-vault-en.svg)
 
@@ -150,10 +150,11 @@ backend: keepassxc (ready)
   reddit: ok
 ```
 
-Path rules:
+Configuration notes:
 
 - `database` and `keyfile` must be absolute paths or start with `~`; relative paths are rejected.
 - `executable` is optional and must be the absolute path to `keepassxc-cli`; when omitted, it is resolved from `PATH`.
+- Changes to `secrets` take effect on the next credential read without restarting the daemon.
 
 ---
 
@@ -205,7 +206,7 @@ Browser commands use the optional fourth parameter `ctx` to access authenticatio
 
 ```js
 export default async (page, params, cwd, ctx) => {
-  // Read a credential field of the current domain ("username" | "password" | "totp")
+  // Read a credential field of the current domain ("username" | "password" | "totp"; totp returns a live 6-digit code)
   const value = await ctx.secrets.get(field);
 
   // Poll until check() returns a truthy value (default timeout 120 seconds)
@@ -255,7 +256,11 @@ export default async (page, params, cwd, ctx) => {
   await page.fill("#login_field", user);
   await page.fill("#password", pass);
   await page.click("input[type=submit]");
-  // If a 2FA page appears, call await ctx.secrets.get("totp") as needed
+  // If a 2FA page appears, fetch the live 6-digit code on demand (returns undefined if not configured)
+  if (page.url().includes("/two-factor")) {
+    const totp = await ctx.secrets.get("totp");
+    if (totp) await page.fill("#app_totp", totp);
+  }
   return { loggedIn: true, account: user };
 };
 ```

@@ -228,7 +228,7 @@ daemon 集中管理浏览器资源，负责内存监控、执行次数阈值触�
 
 凭据读取由 `src/infra/secrets/` 提供，按职责拆分为若干模块：`config` 严格解析 `secrets` 配置，`process` 封装子进程的参数、超时、取消与输出上限，`keepassxc` 是唯一了解 `keepassxc-cli` 参数与输出格式的 adapter，`service` 组合配置与后端并提供条目清单与声明字段读取，`redaction` 创建执行级脱敏器。该模块不依赖 CLI 或 daemon 模块；CLI 的 `secret` 命令与 daemon 各自创建 service 实例，共享的是代码与错误语义，而不是密码库或明文缓存。
 
-运行时对凭据只做声明式读取、短期持有和结构化出口脱敏，不构成针对恶意命令的凭据沙箱，也不承诺防御命令主动打印、写文件或联网外泄。详见 [`Auth-Design.md`](./Auth-Design.md)。
+运行时对凭据只做声明式读取、短期持有和结构化出口脱敏，不构成针对恶意命令的凭据沙箱，也不承诺防御命令主动打印、写文件或联网外泄。详见 [`Auth.md`](./Auth.md)。
 
 ### 6.2 浏览器执行生命周期（`src/daemon/server/executor/`）
 
@@ -240,7 +240,7 @@ browser 命令的执行按职责拆分为窄模块：
 - `domain-storage`：`ctx.clearDomainStorage()` 的域名预检与 Cookie/localStorage/sessionStorage 清理。
 - `command-context`：组合 secrets、waitUntil 与 clearDomainStorage，不持有轮询、取消状态机或 CDP 细节。
 
-socket server 按请求 ID 索引同连接的 run，支持 `cancel` 协作取消；断连独立触发强制终止。同 domain 的 login/logout 使用 `auth-write:<domain>` 队列串行，认证页在所有退出路径直接关闭。排队阶段取消由 run handler 映射，出队后由 executor 按实际结算顺序处理，已结算的业务异常不会被 signal 状态覆盖。机制细节与实测结论见 [`Auth-Design.md`](./Auth-Design.md) 的 D07、D08 与 7.10。
+socket server 按请求 ID 索引同连接的 run，支持 `cancel` 协作取消；断连独立触发强制终止。同 domain 的 login/logout 使用 `auth-write:<domain>` 队列串行，认证页在所有退出路径直接关闭。排队阶段取消由 run handler 映射，出队后由 executor 按实际结算顺序处理，已结算的业务异常不会被 signal 状态覆盖。
 
 ---
 

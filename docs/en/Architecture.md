@@ -227,7 +227,7 @@ The daemon centrally manages browser resources, responsible for memory monitorin
 
 Credential reads are provided by `src/infra/secrets/`, split into small modules by responsibility: `config` strictly parses the `secrets` configuration, `process` wraps subprocess arguments, timeouts, cancellation, and output limits, `keepassxc` is the only adapter that knows `keepassxc-cli` arguments and output formats, `service` composes configuration and backend and provides entry listings and declared-field reads, and `redaction` creates the execution-level redactor. The module does not depend on CLI or daemon modules; the CLI `secret` commands and the daemon each create their own service instance, sharing code and error semantics rather than the vault or a plaintext cache.
 
-For credentials, the runtime performs only declarative reads, short-term holding, and structured-exit redaction. It is not a credential sandbox against malicious commands and does not promise to prevent a command from actively printing, writing to a file, or exfiltrating over the network. See [`Auth-Design.md`](./Auth-Design.md) for details.
+For credentials, the runtime performs only declarative reads, short-term holding, and structured-exit redaction. It is not a credential sandbox against malicious commands and does not promise to prevent a command from actively printing, writing to a file, or exfiltrating over the network. See [`Auth.md`](./Auth.md) for details.
 
 ### 6.2 Browser Execution Lifecycle (`src/daemon/server/executor/`)
 
@@ -239,7 +239,7 @@ Browser command execution is split into narrow modules by responsibility:
 - `domain-storage`: domain prevalidation and Cookie/localStorage/sessionStorage clearing for `ctx.clearDomainStorage()`.
 - `command-context`: composes secrets, waitUntil, and clearDomainStorage without owning polling, the cancellation state machine, or CDP details.
 
-The socket server indexes runs by request ID per connection and supports `cancel`; a disconnect independently triggers forced termination. Same-domain login/logout serializes on the `auth-write:<domain>` queue, and authentication pages are closed directly on every exit path. Cancellation while queued is mapped by the run handler; after dequeue the executor handles settlement order, and an already-settled business error is never overwritten based on signal state. Mechanism details and measured conclusions are in [`Auth-Design.md`](./Auth-Design.md) D07, D08, and 7.10.
+The socket server indexes runs by request ID per connection and supports `cancel`; a disconnect independently triggers forced termination. Same-domain login/logout serializes on the `auth-write:<domain>` queue, and authentication pages are closed directly on every exit path. Cancellation while queued is mapped by the run handler; after dequeue the executor handles settlement order, and an already-settled business error is never overwritten based on signal state.
 
 ---
 

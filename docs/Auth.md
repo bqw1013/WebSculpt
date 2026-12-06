@@ -1,10 +1,10 @@
 # WebSculpt 认证与凭据设计
 
 ::: info 实现状态
-`secret list/check`、`secrets` 声明、daemon 端 `ctx.secrets.get()`、账密自动登录、人工登录（`--wait`、`ctx.waitUntil()`）、`ctx.clearDomainStorage()`、`logout`、会话生命周期、`Ctrl+C` 取消与输出脱敏均已实现。已在 Windows 11 + Chrome 158 上完成真实浏览器受控验证；macOS、Linux 与其他浏览器版本未验证。实现细节与验证记录见 [`Auth-Design.md`](./Auth-Design.md)。
+`secret list/check`、`secrets` 声明、daemon 端 `ctx.secrets.get()`、账密自动登录、人工登录（`--wait`、`ctx.waitUntil()`）、`ctx.clearDomainStorage()`、`logout`、会话生命周期、`Ctrl+C` 取消与输出脱敏均已实现。已在 Windows 11 + Chrome 158 上完成真实浏览器受控验证；macOS、Linux 与其他浏览器版本未验证。
 :::
 
-> 本文档面向 WebSculpt 用户与 AI Agent，说明多平台登录态管理的设计边界、日常使用方式、环境准备、认证命令接口与编写规范，以及 CLI 错误码契约。实现者另见 [`Auth-Design.md`](./Auth-Design.md) 中已拍板的运行时决策与关键场景规则。
+> 本文档面向 WebSculpt 用户与 AI Agent，说明多平台登录态管理的设计边界、日常使用方式、环境准备、认证命令接口与编写规范，以及 CLI 错误码契约。
 
 ---
 
@@ -111,12 +111,12 @@ WebSculpt 不会每次新开空白浏览器，而是直接连接你日常运行�
 
 如果只使用免登录、SSO 或扫码平台，完成浏览器准备即可使用；若涉及账密自动登录，使用本地离线密码管理器 [KeePassXC](https://keepassxc.org/) 托管账号：
 
-1. **安装并建库**：安装 KeePassXC（确保 `keepassxc-cli` 在终端 `PATH` 中可用），新建一个专用于自动化的 `.kdbx` 密码库。
-2. **仅用密钥文件解锁**：在设置解锁凭据时，主密码保持留空，勾选密钥文件并生成 `.keyx`，将其与 `.kdbx` 分离存放并备份：
+1. **安装并建库**：安装 KeePassXC（确保 `keepassxc-cli` 在终端 `PATH` 中可用），新建一个专用于自动化的 `.kdbx` 密码库。桌面程序仅用于建库与维护记录，日常登录时无需保持运行。
+2. **仅用密钥文件解锁**：在设置解锁凭据时，主密码保持留空（暂不支持带主密码的既有密码库），勾选密钥文件并生成 `.keyx`，将其与 `.kdbx` 分离存放并备份：
 
    ![KeePassXC 密钥文件解锁设置](assets/keepass-keyfile-zh.svg)
 
-3. **按命令域录入账号**：在根目录或自定义分组（如 `WebSculpt`）下，为每个平台建一条记录，标题与命令域 `domain` 一致（同目录下不可重名），填入账号、密码及可选的 TOTP 密钥：
+3. **按命令域录入账号**：在根目录或自定义分组（如 `WebSculpt`）下，为每个平台建一条记录，标题与命令域 `domain` 一致（同目录下不可重名），填入账号与密码；若站点启用了 2FA，在记录上通过「设置 TOTP」录入站点提供的密钥：
 
    ![KeePassXC 专用密码库结构](assets/keepass-vault-zh.svg)
 
@@ -150,10 +150,11 @@ backend: keepassxc (ready)
   reddit: ok
 ```
 
-路径规则：
+配置说明：
 
 - `database`、`keyfile` 必须是绝对路径或以 `~` 开头；相对路径会被拒绝。
 - `executable` 可选，必须是 `keepassxc-cli` 的绝对路径；省略时从 `PATH` 查找。
+- 修改 `secrets` 配置后无需重启 daemon，下一次读取凭据时直接生效。
 
 ---
 
@@ -205,7 +206,7 @@ backend: keepassxc (ready)
 
 ```js
 export default async (page, params, cwd, ctx) => {
-  // 读取当前 domain 的凭据字段（"username" | "password" | "totp"）
+  // 读取当前 domain 的凭据字段（"username" | "password" | "totp"；totp 返回实时生成的 6 位动态码）
   const value = await ctx.secrets.get(field);
 
   // 轮询直到 check() 返回真值（默认超时 120 秒）
@@ -255,7 +256,11 @@ export default async (page, params, cwd, ctx) => {
   await page.fill("#login_field", user);
   await page.fill("#password", pass);
   await page.click("input[type=submit]");
-  // 若出现 2FA 页面，再按需调用 await ctx.secrets.get("totp")
+  // 若出现 2FA 页面，再按需读取实时 6 位动态码（未配置时返回 undefined）
+  if (page.url().includes("/two-factor")) {
+    const totp = await ctx.secrets.get("totp");
+    if (totp) await page.fill("#app_totp", totp);
+  }
   return { loggedIn: true, account: user };
 };
 ```
