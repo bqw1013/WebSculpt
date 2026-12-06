@@ -1,9 +1,5 @@
 # WebSculpt Authentication and Credentials
 
-::: info Implementation status
-`websculpt secret list/check`, `secrets` declarations, `ctx.secrets.get()`, account/password auto-login, manual login (`--wait`, `ctx.waitUntil()`), `ctx.clearDomainStorage()`, `logout`, session lifecycle, `Ctrl+C` cancellation, and secret redaction are implemented. Verified on Windows 11 with Chrome 158 against a controlled site; macOS, Linux, and other browser versions are not verified.
-:::
-
 > This document is intended for WebSculpt users and AI agents. It describes the design boundaries of multi-platform login-state management, daily usage, environment preparation, the authentication command interface and authoring rules, and the CLI error-code contract.
 
 ---

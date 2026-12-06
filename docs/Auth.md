@@ -1,8 +1,4 @@
-# WebSculpt 认证与凭据设计
-
-::: info 实现状态
-`secret list/check`、`secrets` 声明、daemon 端 `ctx.secrets.get()`、账密自动登录、人工登录（`--wait`、`ctx.waitUntil()`）、`ctx.clearDomainStorage()`、`logout`、会话生命周期、`Ctrl+C` 取消与输出脱敏均已实现。已在 Windows 11 + Chrome 158 上完成真实浏览器受控验证；macOS、Linux 与其他浏览器版本未验证。
-:::
+# WebSculpt 认证与凭据
 
 > 本文档面向 WebSculpt 用户与 AI Agent，说明多平台登录态管理的设计边界、日常使用方式、环境准备、认证命令接口与编写规范，以及 CLI 错误码契约。
 
