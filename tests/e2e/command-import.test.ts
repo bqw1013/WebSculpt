@@ -15,6 +15,7 @@ interface CommandImportResult {
 	success: boolean;
 	results?: Array<{ command: string; status: string }>;
 	error?: { code: string; message: string; details?: Array<{ code: string; level: string }> };
+	warnings?: Array<{ code: string; message: string; level: string }>;
 }
 
 const replacementCode = 'export default async function() { return { version: "replacement" }; }\n';
@@ -405,4 +406,60 @@ describe("command import", () => {
 		expect(payload.success).toBe(false);
 		expect(payload.error?.code).toBe("VALIDATION_ERROR");
 	});
+
+	it("recommends secret check after importing a command with declared credentials", async () => {
+		const hostHome = await createIsolatedHome();
+		tempDirs.push(hostHome);
+		const pkgDir = await createSecretCommandPackage("secret-pkg-package", hostHome);
+
+		const jsonHome = await createIsolatedHome();
+		tempDirs.push(jsonHome);
+		const jsonResult = await runSourceCli(["command", "import", "--from", pkgDir, "--format", "json"], jsonHome);
+		const payload = parseJsonOutput<CommandImportResult>(jsonResult.stdout);
+
+		expect(jsonResult.exitCode).toBe(0);
+		expect(payload.success).toBe(true);
+		expect(payload.warnings).toEqual([
+			expect.objectContaining({
+				code: "SECRETS_CHECK_RECOMMENDED",
+				message: expect.stringContaining("websculpt secret check"),
+			}),
+		]);
+
+		const humanHome = await createIsolatedHome();
+		tempDirs.push(humanHome);
+		const humanResult = await runSourceCli(["command", "import", "--from", pkgDir], humanHome);
+
+		expect(humanResult.exitCode).toBe(0);
+		expect(humanResult.stdout).toContain("SECRETS_CHECK_RECOMMENDED");
+		expect(humanResult.stdout).toContain("websculpt secret check");
+	});
 });
+
+/** Writes an import package containing one browser command that declares credentials. */
+async function createSecretCommandPackage(packageName: string, hostDir: string): Promise<string> {
+	const pkgDir = join(hostDir, packageName);
+	const commandDir = join(pkgDir, "commands", "demo", "login");
+	await mkdir(commandDir, { recursive: true });
+	await writeFile(
+		join(commandDir, "manifest.json"),
+		JSON.stringify({
+			action: "login",
+			description: "Browser login",
+			domain: "demo",
+			id: "demo-login",
+			parameters: [],
+			runtime: "browser",
+			requiresBrowser: true,
+			secrets: { required: ["username", "password"], optional: ["totp"] },
+		}),
+		"utf8",
+	);
+	await writeFile(
+		join(commandDir, "command.js"),
+		"export default async (page, params, cwd, ctx) => { return { ok: true }; }\n",
+		"utf8",
+	);
+	await writeFile(join(pkgDir, "index.json"), JSON.stringify({ commands: ["demo/login"] }), "utf8");
+	return pkgDir;
+}

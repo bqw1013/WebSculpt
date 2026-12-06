@@ -1,4 +1,4 @@
-import type { CommandParameter, SecretField, ValidationDetail } from "../../types/index.js";
+import type { CommandParameter, SecretField, SecretsDeclaration, ValidationDetail } from "../../types/index.js";
 import type { CommandLibrarySnapshot } from "../meta/capture/lib/capture-io.js";
 import type { ArtifactState } from "../meta/capture/lib/capture-state.js";
 
@@ -262,6 +262,7 @@ export interface CommandShowResult {
 		};
 		requiresBrowser: boolean;
 		authRequired?: "required" | "not-required" | "unknown";
+		secrets?: SecretsDeclaration;
 	};
 	readmeContent?: string;
 }
@@ -393,6 +394,7 @@ export type ImportEntry = ImportCommandEntry | ImportFailureEntry;
 export interface CommandImportSuccessResult {
 	success: true;
 	results: ImportEntry[];
+	warnings?: ValidationDetail[];
 }
 
 /** Result shape for an import stopped by a command write failure. */

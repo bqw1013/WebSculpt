@@ -26,6 +26,11 @@ export interface CommandParameter {
 	type?: CommandParameterType;
 }
 
+/** Returns the effective CLI type; an omitted type keeps the value-option form. */
+export function effectiveParameterType(parameter: CommandParameter): CommandParameterType {
+	return parameter.type === "boolean" ? "boolean" : "string";
+}
+
 /** Defines the metadata and contract for a single WebSculpt command. */
 export interface CommandManifest {
 	id: string;

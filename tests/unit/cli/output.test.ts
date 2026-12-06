@@ -161,6 +161,124 @@ describe("renderOutput", () => {
 		logSpy.mockRestore();
 	});
 
+	it("renders required before optional credential groups in command show", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		renderOutput(
+			{
+				success: true,
+				command: {
+					id: "example-login",
+					domain: "example",
+					action: "login",
+					description: "Log in",
+					runtime: "browser",
+					source: "builtin",
+					path: "/tmp/example/login",
+					entryFile: "command.js",
+					parameters: [],
+					prerequisites: [],
+					assets: { manifest: true, readme: true, context: true, entryFile: true },
+					requiresBrowser: true,
+					secrets: { required: ["username", "password"], optional: ["totp"] },
+				},
+			},
+			"human",
+		);
+		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
+		expect(output).toContain("secrets:");
+		expect(output).toContain("required: username, password");
+		expect(output).toContain("optional: totp");
+		expect(output.indexOf("required:")).toBeLessThan(output.indexOf("optional:"));
+		logSpy.mockRestore();
+	});
+
+	it("renders an empty credential group as a dash", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		renderOutput(
+			{
+				success: true,
+				command: {
+					id: "example-login",
+					domain: "example",
+					action: "login",
+					description: "Log in",
+					runtime: "browser",
+					source: "builtin",
+					path: "/tmp/example/login",
+					entryFile: "command.js",
+					parameters: [],
+					prerequisites: [],
+					assets: { manifest: true, readme: true, context: true, entryFile: true },
+					requiresBrowser: true,
+					secrets: { required: [], optional: ["totp"] },
+				},
+			},
+			"human",
+		);
+		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
+		expect(output).toContain("required: -");
+		expect(output).toContain("optional: totp");
+		logSpy.mockRestore();
+	});
+
+	it("omits the credential section when the command declares no secrets", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		renderOutput(
+			{
+				success: true,
+				command: {
+					id: "example-hello",
+					domain: "example",
+					action: "hello",
+					description: "Say hello",
+					runtime: "node",
+					source: "builtin",
+					path: "/tmp/example/hello",
+					entryFile: "command.js",
+					parameters: [],
+					prerequisites: [],
+					assets: { manifest: true, readme: true, context: true, entryFile: true },
+					requiresBrowser: false,
+				},
+			},
+			"human",
+		);
+		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
+		expect(output).not.toContain("secrets:");
+		logSpy.mockRestore();
+	});
+
+	it("shows boolean and string effective parameter types in command show", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		renderOutput(
+			{
+				success: true,
+				command: {
+					id: "example-login",
+					domain: "example",
+					action: "login",
+					description: "Log in",
+					runtime: "browser",
+					source: "builtin",
+					path: "/tmp/example/login",
+					entryFile: "command.js",
+					parameters: [
+						{ name: "wait", type: "boolean", description: "Wait" },
+						{ name: "mode", description: "Mode" },
+					],
+					prerequisites: [],
+					assets: { manifest: true, readme: true, context: true, entryFile: true },
+					requiresBrowser: true,
+				},
+			},
+			"human",
+		);
+		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
+		expect(output).toMatch(/wait\s+optional\s+boolean/);
+		expect(output).toMatch(/mode\s+optional\s+string/);
+		logSpy.mockRestore();
+	});
+
 	it("prints a capture new result as JSON", () => {
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		const result = createCaptureNewResult();
@@ -253,6 +371,32 @@ describe("renderOutput", () => {
 		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
 		expect(logSpy).toHaveBeenCalledWith("Overwritten 1 command(s):");
 		expect(logSpy).toHaveBeenCalledWith("Skipped 1 command(s):");
+		logSpy.mockRestore();
+	});
+
+	it("prints credential-check warnings after a completed import", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(
+			{
+				success: true,
+				results: [{ command: "demo/login", status: "installed" }],
+				warnings: [
+					{
+						code: "SECRETS_CHECK_RECOMMENDED",
+						message: 'Run "websculpt secret check" to verify the configured vault.',
+						level: "warning",
+					},
+				],
+			},
+			"human",
+		);
+
+		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
+		expect(logSpy).toHaveBeenCalledWith("Warnings:");
+		expect(logSpy).toHaveBeenCalledWith(
+			'  [WARNING] SECRETS_CHECK_RECOMMENDED: Run "websculpt secret check" to verify the configured vault.',
+		);
 		logSpy.mockRestore();
 	});
 

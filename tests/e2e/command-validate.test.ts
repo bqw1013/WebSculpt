@@ -283,6 +283,41 @@ describe("command validate", () => {
 		expect(payload.error?.code).toBe("RESERVED_DOMAIN");
 	});
 
+	it("blocks a browser command reading an undeclared credential field", async () => {
+		const homeDir = await createIsolatedHome();
+		tempDirs.push(homeDir);
+
+		const secretPackage = {
+			code: 'export default async (page, params, cwd, ctx) => { return ctx.secrets.get("password"); }\n',
+			manifest: {
+				action: "login",
+				description: "Reads credentials",
+				domain: "demo",
+				id: "demo-login",
+				parameters: [],
+				runtime: "browser" as const,
+				requiresBrowser: true,
+				secrets: { required: ["username"] },
+			},
+		};
+		const commandDirPath = await writeCommandDir(homeDir, "undeclared-secret-dir", secretPackage);
+		const result = await runSourceCli(
+			["command", "validate", "--from-dir", commandDirPath, "--format", "json"],
+			homeDir,
+		);
+		const payload = parseJsonOutput<{
+			success: boolean;
+			error?: { code: string; details?: Array<{ code: string; level: string }> };
+		}>(result.stdout);
+
+		expect(result.exitCode).toBe(1);
+		expect(payload.success).toBe(false);
+		expect(payload.error?.code).toBe("VALIDATION_ERROR");
+		expect(payload.error?.details).toEqual(
+			expect.arrayContaining([expect.objectContaining({ code: "UNDECLARED_SECRET", level: "error" })]),
+		);
+	});
+
 	it("aggregates L1, L2, and L3 errors into a single VALIDATION_ERROR response", async () => {
 		const homeDir = await createIsolatedHome();
 		tempDirs.push(homeDir);

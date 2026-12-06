@@ -10,6 +10,7 @@ import {
 	websculptPath,
 } from "./helpers/cli";
 import {
+	browserLoginPackage,
 	type CommandRemoveResult,
 	notesDeletePackage,
 	notesSavePackage,
@@ -78,6 +79,73 @@ describe("command registry", () => {
 			expect(result.stdout).toContain("--- README ---");
 			expect(result.stdout).toContain("# Human README");
 			expect(result.stdout).toContain("Usage: --title <text>");
+		});
+
+		it("returns declared credential dependencies in json mode", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			const { createPayload } = await registerUserCommand(homeDir, "demo-login-package", browserLoginPackage);
+			expect(createPayload.success).toBe(true);
+
+			const result = await runSourceCli(["command", "show", "demo", "login", "--format", "json"], homeDir);
+			const payload = parseJsonOutput<{
+				success: boolean;
+				command?: { secrets?: { required?: string[]; optional?: string[] } };
+			}>(result.stdout);
+
+			expect(result.exitCode).toBe(0);
+			expect(payload.success).toBe(true);
+			expect(payload.command?.secrets).toEqual({
+				required: ["username", "password"],
+				optional: ["totp"],
+			});
+		});
+
+		it("renders declared credential groups in human mode", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			const { createPayload } = await registerUserCommand(homeDir, "demo-login-package", browserLoginPackage);
+			expect(createPayload.success).toBe(true);
+
+			const result = await runSourceCli(["command", "show", "demo", "login"], homeDir);
+
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("secrets:");
+			expect(result.stdout).toContain("required: username, password");
+			expect(result.stdout).toContain("optional: totp");
+		});
+
+		it("shows effective parameter types in human mode", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			const { createPayload } = await registerUserCommand(homeDir, "demo-login-package", browserLoginPackage);
+			expect(createPayload.success).toBe(true);
+
+			const result = await runSourceCli(["command", "show", "demo", "login"], homeDir);
+
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toMatch(/wait\s+optional\s+boolean/);
+			expect(result.stdout).toMatch(/mode\s+optional\s+string/);
+		});
+	});
+
+	describe("domain help", () => {
+		it("appends declared credential dependencies to the trailing help text", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			const { createPayload } = await registerUserCommand(homeDir, "demo-login-package", browserLoginPackage);
+			expect(createPayload.success).toBe(true);
+
+			const result = await runSourceCli(["demo", "login", "--help"], homeDir);
+
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("Secrets:");
+			expect(result.stdout).toContain("required: username, password");
+			expect(result.stdout).toContain("optional: totp");
 		});
 	});
 
@@ -512,6 +580,88 @@ describe("command registry", () => {
 					code: "NOT_FOUND",
 				}),
 			);
+		});
+
+		it("rebuilds the index when a same-version builtin manifest drifts", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			await runSourceCli(["command", "list"], homeDir);
+			const indexPath = websculptPath(homeDir, "registry-index.json");
+			const beforeIndex = await readJsonFile<RegistryIndex>(indexPath);
+			const builtin = beforeIndex.commands.find((c) => c.source === "builtin");
+			if (!builtin) throw new Error("Expected a builtin command in the index");
+			const builtinId = builtin.manifest.id;
+			const originalDescription = builtin.manifest.description;
+
+			// Simulate a packaged builtin change without touching appVersion.
+			builtin.manifest.description = "stale-description";
+			builtin.manifest.parameters = [];
+			await writeFile(indexPath, JSON.stringify(beforeIndex), "utf8");
+
+			const result = await runSourceCli(["command", "list", "--format", "json"], homeDir);
+			expect(result.exitCode).toBe(0);
+
+			const afterIndex = await readJsonFile<RegistryIndex>(indexPath);
+			expect(afterIndex.generatedAt).not.toBe(beforeIndex.generatedAt);
+			const rebuilt = afterIndex.commands.find((c) => c.manifest.id === builtinId);
+			expect(rebuilt?.manifest.description).toBe(originalDescription);
+			expect(rebuilt?.manifest.description).not.toBe("stale-description");
+		});
+
+		it("reuses the index and keeps user commands when builtins are unchanged", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			await registerUserCommand(homeDir, "note-save-package", notesSavePackage);
+			const indexPath = websculptPath(homeDir, "registry-index.json");
+			const beforeIndex = await readJsonFile<RegistryIndex>(indexPath);
+
+			const result = await runSourceCli(["command", "list"], homeDir);
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("websculpt notes save");
+
+			const afterIndex = await readJsonFile<RegistryIndex>(indexPath);
+			expect(afterIndex.generatedAt).toBe(beforeIndex.generatedAt);
+			expect(
+				afterIndex.commands.some(
+					(c) => c.source === "user" && c.manifest.domain === "notes" && c.manifest.action === "save",
+				),
+			).toBe(true);
+		});
+
+		it("reuses the index when a user command shadows a builtin", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			const shadowPackage = {
+				code: "export default async function() { return { shadow: true }; }\n",
+				manifest: {
+					action: "get-trending",
+					description: "Shadowed builtin",
+					domain: "github",
+					id: "github-get-trending",
+					parameters: [],
+					runtime: "node" as const,
+					requiresBrowser: false,
+				},
+			};
+			const { createPayload } = await registerUserCommand(homeDir, "shadow-package", shadowPackage);
+			expect(createPayload.success).toBe(true);
+
+			const indexPath = websculptPath(homeDir, "registry-index.json");
+			const beforeIndex = await readJsonFile<RegistryIndex>(indexPath);
+			expect(
+				beforeIndex.commands.some(
+					(c) => c.source === "user" && c.manifest.domain === "github" && c.manifest.action === "get-trending",
+				),
+			).toBe(true);
+
+			const result = await runSourceCli(["command", "list"], homeDir);
+			expect(result.exitCode).toBe(0);
+
+			const afterIndex = await readJsonFile<RegistryIndex>(indexPath);
+			expect(afterIndex.generatedAt).toBe(beforeIndex.generatedAt);
 		});
 
 		it("rebuilds the index when appVersion is stale", async () => {

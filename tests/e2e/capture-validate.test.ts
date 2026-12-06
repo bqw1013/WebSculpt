@@ -186,6 +186,52 @@ describe("capture validate", () => {
 		expect(validationJson.draftFingerprint).toEqual(expect.any(String));
 	});
 
+	it("fails validation when the draft reads an undeclared credential field", async () => {
+		const { homeDir, workDir } = await createCaptureTestDirs(tempDirs);
+		await runCaptureNew(homeDir, workDir, [
+			"undeclared-secret",
+			"--domain",
+			"example",
+			"--action",
+			"login",
+			"--runtime",
+			"browser",
+		]);
+		await writeCompleteEvidence(workDir, "undeclared-secret", "browser");
+		const draftPath = join(workDir, ".websculpt/captures", "undeclared-secret", "draft");
+		await writeFile(
+			join(draftPath, "command.js"),
+			'export default async (page, params, cwd, ctx) => { return ctx.secrets.get("password"); };\n',
+			"utf8",
+		);
+		await writeFile(
+			join(draftPath, "manifest.json"),
+			JSON.stringify({
+				domain: "example",
+				action: "login",
+				runtime: "browser",
+				description: "Reads credentials",
+				parameters: [],
+				requiresBrowser: true,
+				authRequired: "required",
+				secrets: { required: ["username"] },
+			}),
+			"utf8",
+		);
+		await writeCompleteReadme(workDir, "undeclared-secret");
+		await writeCompleteContext(workDir, "undeclared-secret");
+
+		const result = await runCaptureValidate(homeDir, workDir, ["undeclared-secret"]);
+		const payload = parseJsonOutput<CaptureValidatePayload>(result.stdout);
+
+		expect(result.exitCode).toBe(1);
+		expect(payload.success).toBe(false);
+		expect(payload.error?.code).toBe("VALIDATION_ERROR");
+		expect(payload.error?.details).toEqual(
+			expect.arrayContaining([expect.objectContaining({ code: "UNDECLARED_SECRET", level: "error" })]),
+		);
+	});
+
 	it("returns NOT_FOUND for a non-existent workspace", async () => {
 		const { homeDir, workDir } = await createCaptureTestDirs(tempDirs);
 

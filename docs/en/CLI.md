@@ -113,7 +113,7 @@ Initialize the `~/.websculpt` directory structure, including configuration, comm
 websculpt config init
 ```
 
-> **Limitation:** The generated `config.json` is currently only a placeholder; business code does not consume any fields from it.
+> **Credential config:** The `secrets` field in `config.json` locates the KeePassXC database for browser commands that read credentials and for `websculpt secret` commands; when it is missing, those commands fail with `SECRETS_UNAVAILABLE`.
 
 ---
 
@@ -314,6 +314,7 @@ websculpt command validate --from-dir <path> [domain] [action]
 
 - **Without `[domain] [action]`**: validates manifest self-consistency + L2 compliance + L3 contract; warns when `id`/`domain`/`action` are missing (`create` will inject them)
 - **With `[domain] [action]`**: additionally validates the complete state after injection (including consistency), simulating the disk-write preview of `create`
+- A statically identifiable `ctx.secrets.get("...")` read in a browser command that is not declared in `manifest.secrets.required` / `optional` returns `UNDECLARED_SECRET`; dynamic reads are enforced only at runtime. See [`Auth.md`](./Auth.md#_4-1-declare-credential-dependencies-manifest-json) for the full boundary
 - Validation failure returns `VALIDATION_ERROR` and a details list; passing with warnings returns `success: true` with `warnings`
 
 ---
@@ -338,13 +339,17 @@ websculpt command show <domain> <action> [options]
 | `description` | Command purpose |
 | `runtime` | Execution runtime |
 | `source` | Source (`builtin` / `user`) |
-| `parameters` | Full parameter contract (including `required`, `default`, `description`) |
+| `parameters` | Full parameter contract (including `required`, `type`, `default`, `description`) |
 | `prerequisites` | Merged prerequisites (system-level + command-level) |
+| `secrets` | Credential dependency declaration (`required` / `optional`); omitted when undeclared |
 
 **Key behaviors**
 
 - Returns error `NOT_FOUND` when the command does not exist
 - `prerequisites` automatically merges runtime system prerequisites with `manifest.prerequisites`
+- When `secrets` is declared, human output adds a credential section showing the fields by `required` / `optional`, with an empty group as `-`; JSON preserves the declaration unchanged
+- Human parameter rows show the parameter type; parameters without `type` render as `string`
+- Credential output contains declaration metadata only and never reads or displays credential values
 - `--include-readme` is opt-in: `README.md` is not read by default
 
 ---
@@ -431,6 +436,7 @@ websculpt command import --from <dir> [--force] [--dry-run]
 - A new version is fully written before it replaces the old one; a failed commit leaves the old version intact and restores it when possible
 - A batch stops after the first write failure: completed commands keep their actual status, the failing command is marked `failed`, and unprocessed commands are marked `not_attempted`; the response includes the complete `results`, with `success: false` and the top-level code `IMPORT_ERROR`
 - When restoring the previous version fails, the failed entry carries `recoveryPath` pointing at the preserved copy
+- After a successful non-dry-run import that actually installed or overwrote a command declaring credential fields, the result carries a `SECRETS_CHECK_RECOMMENDED` warning recommending `websculpt secret check`; it appears in both JSON and human output, and the import never accesses the vault
 - `--dry-run` performs no writes and does not rebuild the registry index
 
 **Result status per command**

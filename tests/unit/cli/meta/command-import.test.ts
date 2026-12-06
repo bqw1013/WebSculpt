@@ -149,6 +149,96 @@ describe("handleCommandImport dry-run", () => {
 	});
 });
 
+describe("handleCommandImport credential recommendation", () => {
+	function mockLoadedManifest(manifest: Record<string, unknown>): void {
+		vi.mocked(loadCommandSource).mockResolvedValue({
+			manifest,
+			code: "",
+			hasReadme: true,
+			hasContext: true,
+		});
+	}
+
+	it("recommends secret check after installing a command with required credentials", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({ secrets: { required: ["username", "password"] } });
+		vi.mocked(installCommand).mockResolvedValue("installed");
+
+		const result = importSuccess(await handleCommandImport({ from: pkgDir }));
+
+		expect(result.warnings).toEqual([
+			expect.objectContaining({
+				code: "SECRETS_CHECK_RECOMMENDED",
+				level: "warning",
+				message: expect.stringContaining("websculpt secret check"),
+			}),
+		]);
+	});
+
+	it("recommends secret check after overwriting a command with optional credentials", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({ secrets: { optional: ["totp"] } });
+		vi.mocked(installCommand).mockResolvedValue("overwritten");
+
+		const result = importSuccess(await handleCommandImport({ from: pkgDir, force: true }));
+
+		expect(result.warnings).toEqual([expect.objectContaining({ code: "SECRETS_CHECK_RECOMMENDED" })]);
+	});
+
+	it("does not recommend when the imported command declares no secrets", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({});
+		vi.mocked(installCommand).mockResolvedValue("installed");
+
+		const result = importSuccess(await handleCommandImport({ from: pkgDir }));
+
+		expect(result.warnings).toBeUndefined();
+	});
+
+	it("does not recommend for an empty secrets declaration", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({ secrets: { required: [], optional: [] } });
+		vi.mocked(installCommand).mockResolvedValue("installed");
+
+		const result = importSuccess(await handleCommandImport({ from: pkgDir }));
+
+		expect(result.warnings).toBeUndefined();
+	});
+
+	it("does not recommend when the secret-aware command is skipped", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({ secrets: { required: ["password"] } });
+		vi.mocked(installCommand).mockResolvedValue("skipped");
+
+		const result = importSuccess(await handleCommandImport({ from: pkgDir }));
+
+		expect(result.warnings).toBeUndefined();
+	});
+
+	it("does not recommend during a dry-run", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({ secrets: { required: ["password"] } });
+		vi.mocked(planCommandInstallation).mockResolvedValue("installed");
+
+		const result = importSuccess(await handleCommandImport({ from: pkgDir, dryRun: true }));
+
+		expect(result.warnings).toBeUndefined();
+		expect(installCommand).not.toHaveBeenCalled();
+	});
+
+	it("does not attach a recommendation to a failed import", async () => {
+		const pkgDir = await createPackage(["notes/save"]);
+		mockLoadedManifest({ secrets: { required: ["password"] } });
+		vi.mocked(installCommand).mockRejectedValue(
+			new CommandInstallationError("staging", { cause: new Error("no space") }),
+		);
+
+		const failure = importFailure(await handleCommandImport({ from: pkgDir }));
+
+		expect(failure).not.toHaveProperty("warnings");
+	});
+});
+
 describe("handleCommandImport write outcomes", () => {
 	it("maps a middle write failure to failed and marks the remaining commands not attempted", async () => {
 		const pkgDir = await createPackage(["a/x", "b/y", "c/z"]);

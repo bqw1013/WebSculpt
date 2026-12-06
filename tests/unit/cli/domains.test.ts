@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CommandParameter } from "../../../src/types/index.js";
+import type { CommandParameter, SecretsDeclaration } from "../../../src/types/index.js";
 
 vi.mock("../../../src/cli/engine/scope.js", () => ({
 	listScopedCommands: vi.fn(),
@@ -20,7 +20,7 @@ import { executeCommand } from "../../../src/cli/engine/execution/orchestrator.j
 import { listScopedCommands } from "../../../src/cli/engine/scope.js";
 import { printJson } from "../../../src/cli/output/formatters.js";
 
-function resolved(parameters: CommandParameter[]): ResolvedCommand {
+function resolved(parameters: CommandParameter[], secrets?: SecretsDeclaration): ResolvedCommand {
 	return {
 		manifest: {
 			id: "demo-login",
@@ -30,6 +30,7 @@ function resolved(parameters: CommandParameter[]): ResolvedCommand {
 			runtime: "browser",
 			parameters,
 			requiresBrowser: true,
+			secrets,
 		},
 		commandPath: "/tmp/demo.js",
 		source: "user",
@@ -46,12 +47,23 @@ function failure(error: Record<string, unknown>) {
 	};
 }
 
-function buildProgram(parameters: CommandParameter[]): Command {
-	vi.mocked(listScopedCommands).mockReturnValue([resolved(parameters)]);
+function buildProgram(parameters: CommandParameter[], secrets?: SecretsDeclaration): Command {
+	vi.mocked(listScopedCommands).mockReturnValue([resolved(parameters, secrets)]);
 	const program = new Command();
 	program.option("-f, --format <format>", "Output format", "human");
 	registerDomainCommands(program);
 	return program;
+}
+
+/** Renders the registered action command's help output through Commander's write path. */
+function renderHelp(program: Command): string {
+	const actionCmd = program.commands[0]?.commands[0];
+	if (!actionCmd) throw new Error("Action command was not registered");
+	const writeSpy = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+	actionCmd.outputHelp();
+	const output = writeSpy.mock.calls.map((call) => String(call[0])).join("");
+	writeSpy.mockRestore();
+	return output;
 }
 
 describe("registerDomainCommands boolean parameters", () => {
@@ -157,5 +169,39 @@ describe("registerDomainCommands output", () => {
 		expect(consoleError).toHaveBeenCalledWith("Reason: timeout");
 		expect(consoleError).toHaveBeenCalledWith("Login URL: https://example.com/login");
 		consoleError.mockRestore();
+	});
+});
+
+describe("registerDomainCommands help", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("appends required before optional secrets to the trailing help text", () => {
+		const program = buildProgram([], { required: ["username", "password"], optional: ["totp"] });
+
+		const output = renderHelp(program);
+
+		expect(output).toContain("Secrets:");
+		expect(output).toContain("required: username, password");
+		expect(output).toContain("optional: totp");
+		expect(output.indexOf("required:")).toBeLessThan(output.indexOf("optional:"));
+	});
+
+	it("renders an empty declared credential group as a dash", () => {
+		const program = buildProgram([], { required: [], optional: ["totp"] });
+
+		const output = renderHelp(program);
+
+		expect(output).toContain("required: -");
+		expect(output).toContain("optional: totp");
+	});
+
+	it("omits the secrets section when the manifest declares none", () => {
+		const program = buildProgram([]);
+
+		const output = renderHelp(program);
+
+		expect(output).not.toContain("Secrets:");
 	});
 });

@@ -1,10 +1,12 @@
 import type { Command } from "commander";
 import type { CommandErrorPayload } from "../infra/command-error.js";
 import type { CommandParameter, CommandRuntime } from "../types/index.js";
+import { effectiveParameterType } from "../types/index.js";
 import type { ResolvedCommand } from "./engine/contract.js";
 import { executeCommand } from "./engine/execution/orchestrator.js";
 import { listScopedCommands } from "./engine/scope.js";
 import { printJson } from "./output/formatters.js";
+import { formatSecretDeclarationLines } from "./output/renderers/secret.js";
 import { RUNTIME_SYSTEM_PREREQUISITES } from "./runtime/index.js";
 
 /** Groups resolved commands by their manifest domain. */
@@ -57,17 +59,17 @@ function collectArgs(
 
 /** Registers one manifest parameter as the corresponding CLI option. */
 function registerParameter(actionCmd: Command, param: CommandParameter): void {
-	const option =
-		param.type === "boolean"
-			? actionCmd.createOption(`--${param.name}`, param.description)
-			: actionCmd.createOption(`--${param.name} <value>`, param.description);
+	const isBoolean = effectiveParameterType(param) === "boolean";
+	const option = isBoolean
+		? actionCmd.createOption(`--${param.name}`, param.description)
+		: actionCmd.createOption(`--${param.name} <value>`, param.description);
 	if (param.required) {
 		option.makeOptionMandatory();
 	}
 	if (param.default !== undefined) {
 		// Cached manifests may store a boolean default as a string, so compare
 		// stringified values to keep the same effective value as request building.
-		option.default(param.type === "boolean" ? String(param.default) === "true" : String(param.default));
+		option.default(isBoolean ? String(param.default) === "true" : String(param.default));
 	}
 	actionCmd.addOption(option);
 }
@@ -90,7 +92,7 @@ function resolveEffectiveFormat(program: Command): "human" | "json" {
 	return formatSource !== "default" ? format : "json";
 }
 
-/** Builds the extra help text for a command (prerequisites, browser requirement, login requirement). */
+/** Builds the extra help text for a command (prerequisites, browser and login requirements, credential dependencies). */
 function buildHelpText(command: ResolvedCommand): string {
 	const systemPrereqs = RUNTIME_SYSTEM_PREREQUISITES[command.runtime as CommandRuntime];
 	const manifestPrereqs = command.manifest.prerequisites;
@@ -114,6 +116,9 @@ function buildHelpText(command: ResolvedCommand): string {
 	lines.push(`Browser: ${command.manifest.requiresBrowser ? "yes" : "no"}`);
 	if (command.manifest.authRequired !== undefined) {
 		lines.push(`Login: ${command.manifest.authRequired}`);
+	}
+	if (command.manifest.secrets) {
+		lines.push("Secrets:", ...formatSecretDeclarationLines(command.manifest.secrets));
 	}
 	return `\n${lines.join("\n")}`;
 }

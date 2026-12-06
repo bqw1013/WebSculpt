@@ -83,6 +83,52 @@ describe("handleCommandShow", () => {
 		expect(result.command.prerequisites).toContain("Requires Chrome or Edge running with remote debugging enabled.");
 	});
 
+	it("includes declared secret fields from the manifest", async () => {
+		vi.mocked(findCommand).mockReturnValue({
+			manifest: {
+				id: "example-login",
+				domain: "example",
+				action: "login",
+				description: "Log in",
+				runtime: "browser",
+				parameters: [],
+				requiresBrowser: true,
+				secrets: { required: ["username", "password"], optional: ["totp"] },
+			},
+			commandPath: "/tmp/commands/example/login/command.js",
+			source: "builtin",
+			runtime: "browser",
+		});
+		vi.mocked(access).mockResolvedValue(undefined);
+
+		const result = await handleCommandShow("example", "login");
+		expect(result.success).toBe(true);
+		if (!result.success) return;
+		expect(result.command.secrets).toEqual({ required: ["username", "password"], optional: ["totp"] });
+	});
+
+	it("omits the secrets field when the manifest does not declare it", async () => {
+		vi.mocked(findCommand).mockReturnValue({
+			manifest: {
+				id: "example-hello",
+				domain: "example",
+				action: "hello",
+				description: "Say hello",
+				runtime: "node",
+				requiresBrowser: false,
+			},
+			commandPath: "/tmp/commands/example/hello/command.js",
+			source: "builtin",
+			runtime: "node",
+		});
+		vi.mocked(access).mockResolvedValue(undefined);
+
+		const result = await handleCommandShow("example", "hello");
+		expect(result.success).toBe(true);
+		if (!result.success) return;
+		expect(result.command).not.toHaveProperty("secrets");
+	});
+
 	it("returns readmeContent when includeReadme is true and README.md exists", async () => {
 		vi.mocked(findCommand).mockReturnValue({
 			manifest: {

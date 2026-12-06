@@ -2,6 +2,7 @@ import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { USER_COMMANDS_DIR } from "../../../infra/paths.js";
+import { hasDeclaredSecretFields, normalizeSecretsDeclaration } from "../../../infra/secrets/declaration.js";
 import type { CommandManifest, ValidationDetail } from "../../../types/index.js";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
@@ -92,17 +93,17 @@ function splitCommandId(cmdId: string): { domain: string; action: string } | nul
  * then run through the shared L1–L3 validation layer using its own manifest's domain/action
  * as the expected identity.
  *
- * Returns a map of command identifier → validation details, keyed only for commands
- * that have errors. Warning-only commands are not included.
+ * Returns the validated commands together with the validation details for commands
+ * that have errors. Warning-only commands are returned as valid.
  */
 async function validateImportPackage(fromDir: string): Promise<{
-	valid: string[];
+	valid: ValidatedImportCommand[];
 	errors: Map<string, ValidationDetail[]>;
 }> {
 	const commandsDir = join(fromDir, "commands");
 	const discovered = await discoverCommandsFromDir(commandsDir);
 
-	const valid: string[] = [];
+	const valid: ValidatedImportCommand[] = [];
 	const errors = new Map<string, ValidationDetail[]>();
 
 	for (const cmdId of discovered) {
@@ -151,11 +152,17 @@ async function validateImportPackage(fromDir: string): Promise<{
 		if (errorDetails.length > 0) {
 			errors.set(cmdId, errorDetails);
 		} else {
-			valid.push(cmdId);
+			valid.push({ id: cmdId, manifest });
 		}
 	}
 
 	return { valid, errors };
+}
+
+/** A command that passed package validation, retaining its manifest for downstream metadata. */
+interface ValidatedImportCommand {
+	id: string;
+	manifest: CommandManifest;
 }
 
 /** A validated command resolved to its package source and installation target. */
@@ -163,11 +170,17 @@ interface ImportTarget {
 	id: string;
 	sourceDir: string;
 	targetDir: string;
+	/** Whether the validated manifest declares at least one credential field. */
+	hasSecretDependencies: boolean;
 }
 
-/** Resolves validated command identifiers to their package and installation paths. */
-function resolveImportTargets(commandsDir: string, commandIds: string[]): ImportTarget[] {
-	return commandIds.map((id) => {
+function manifestHasSecretDependencies(manifest: CommandManifest): boolean {
+	return hasDeclaredSecretFields(normalizeSecretsDeclaration(manifest.secrets));
+}
+
+/** Resolves validated commands to their package and installation paths. */
+function resolveImportTargets(commandsDir: string, commands: ValidatedImportCommand[]): ImportTarget[] {
+	return commands.map(({ id, manifest }) => {
 		const parts = splitCommandId(id);
 		if (!parts) {
 			// discoverCommandsFromDir only yields "<domain>/<action>" identifiers, so a parse failure means an invariant was violated.
@@ -177,8 +190,35 @@ function resolveImportTargets(commandsDir: string, commandIds: string[]): Import
 			id,
 			sourceDir: join(commandsDir, parts.domain, parts.action),
 			targetDir: join(USER_COMMANDS_DIR, parts.domain, parts.action),
+			hasSecretDependencies: manifestHasSecretDependencies(manifest),
 		};
 	});
+}
+
+/**
+ * Builds the advisory warnings returned by a completed import.
+ *
+ * Only commands that were actually installed or overwritten and declare secret
+ * fields trigger the `SECRETS_CHECK_RECOMMENDED` recommendation.
+ */
+function buildImportWarnings(targets: ImportTarget[], results: ImportEntry[]): ValidationDetail[] {
+	const targetsById = new Map(targets.map((target) => [target.id, target]));
+	const needsCheck = results.some(
+		(entry) =>
+			(entry.status === "installed" || entry.status === "overwritten") &&
+			targetsById.get(entry.command)?.hasSecretDependencies === true,
+	);
+	if (!needsCheck) {
+		return [];
+	}
+	return [
+		{
+			code: "SECRETS_CHECK_RECOMMENDED",
+			message:
+				'Imported commands declare credential dependencies. Run "websculpt secret check" to verify the vault configuration and credentials.',
+			level: "warning",
+		},
+	];
 }
 
 function toFailureEntry(command: string, error: CommandInstallationError): ImportFailureEntry {
@@ -338,9 +378,11 @@ export async function handleCommandImport(options: {
 
 		await rebuildIndexBestEffort();
 
+		const warnings = buildImportWarnings(targets, results);
 		const result: CommandImportResult = {
 			success: true,
 			results,
+			...(warnings.length > 0 ? { warnings } : {}),
 		};
 
 		return result;

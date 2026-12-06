@@ -113,7 +113,7 @@ websculpt --format json <meta-command>    # 或 -f json
 websculpt config init
 ```
 
-> **Limitation:** 生成的 `config.json` 目前仅作占位，业务代码尚未消费其中任何字段。
+> **凭据配置：** `config.json` 的 `secrets` 字段用于定位 KeePassXC 密码库，供声明凭据依赖的浏览器命令及 `websculpt secret` 命令使用；未配置时这些命令返回 `SECRETS_UNAVAILABLE`。
 
 ---
 
@@ -314,6 +314,7 @@ websculpt command validate --from-dir <path> [domain] [action]
 
 - **不带 `[domain] [action]`**：校验 manifest 自洽性 + L2 合规 + L3 契约；`id`/`domain`/`action` 缺失时发 warning（`create` 会注入）
 - **带 `[domain] [action]`**：额外校验注入后的完整状态（含一致性），模拟 `create` 的落盘预览
+- 浏览器命令中静态可识别的 `ctx.secrets.get("...")` 读取若未在 `manifest.secrets.required` / `optional` 声明，返回 `UNDECLARED_SECRET`；动态读取仅在运行时校验，完整边界见 [`Auth.md`](./Auth.md#_4-1-声明凭据依赖-manifest-json)
 - 校验失败返回 `VALIDATION_ERROR` 及 details 列表；通过但有 warnings 时返回 `success: true` 并附带 `warnings`
 
 ---
@@ -338,13 +339,17 @@ websculpt command show <domain> <action> [options]
 | `description` | 命令用途 |
 | `runtime` | 执行运行时 |
 | `source` | 来源（`builtin` / `user`） |
-| `parameters` | 完整参数契约（含 `required`、`default`、`description`） |
+| `parameters` | 完整参数契约（含 `required`、`type`、`default`、`description`） |
 | `prerequisites` | 合并后的前置条件（系统级 + 命令级） |
+| `secrets` | 凭据依赖声明（`required` / `optional`）；未声明时省略 |
 
 **关键行为**
 
 - 命令不存在时报错 `NOT_FOUND`
 - `prerequisites` 自动合并运行时系统前置条件与 `manifest.prerequisites`
+- 声明 `secrets` 时，文本输出增加凭据区域，按 `required` / `optional` 展示字段，空组显示 `-`；JSON 原样保留声明
+- 文本参数列表展示参数类型，未声明 `type` 的参数显示为 `string`
+- 凭据输出仅包含声明元数据，不读取或展示任何凭据值
 - `--include-readme` 为 opt-in：默认不读取 `README.md`
 
 ---
@@ -431,6 +436,7 @@ websculpt command import --from <dir> [--force] [--dry-run]
 - 覆盖前先完整写入新版本，成功后才替换旧版本；提交失败时不会破坏旧版本，并会尝试恢复
 - 批量导入在首个写入失败后停止：已完成命令保留实际状态，失败命令标记 `failed`，未执行命令标记 `not_attempted`；响应 `success: false`，顶层错误码仍为 `IMPORT_ERROR`，并包含完整的 `results`
 - 旧版本恢复失败时，失败条目附带 `recoveryPath`，指向保留的副本
+- 非 dry-run 导入成功且实际安装或覆盖了声明凭据字段的命令时，结果附带 `SECRETS_CHECK_RECOMMENDED` warning，提示运行 `websculpt secret check`；JSON 与文本输出都会展示，导入过程不会访问密码库
 - `--dry-run` 模式下不执行任何写入操作，也不重建 registry index
 
 **结果状态**

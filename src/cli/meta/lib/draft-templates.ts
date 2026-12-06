@@ -22,7 +22,7 @@ export default async function(params) {
 `;
 
 const BROWSER_COMMAND_TEMPLATE = `// Helper functions can be defined above export default
-export default async (page, params, cwd) => {
+export default async (page, params, cwd, ctx) => {
 {{PARAM_LINES}}
 	// TODO: implement command logic using page
 	return { ok: true };
@@ -75,7 +75,7 @@ websculpt {{DOMAIN}} {{ACTION}}
 
 ## Common Error Codes
 
-TODO: list common business error codes (e.g., AUTH_REQUIRED, NOT_FOUND, EMPTY_RESULT).
+TODO: list common business error codes (e.g., AUTH_REQUIRED, NOT_FOUND).
 `;
 
 const CONTEXT_TEMPLATE = `# Context

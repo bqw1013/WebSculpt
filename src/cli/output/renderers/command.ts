@@ -1,3 +1,4 @@
+import { effectiveParameterType } from "../../../types/index.js";
 import { formatRow, printKeyValue, printWarnings } from "../formatters.js";
 import type {
 	CommandCreateResult,
@@ -12,6 +13,7 @@ import type {
 	ImportEntry,
 	MetaCommandResult,
 } from "../types.js";
+import { formatSecretDeclarationLines } from "./secret.js";
 
 export function isCommandDraftResult(r: MetaCommandResult): r is CommandDraftResult {
 	return r.success && "draftPath" in r;
@@ -134,10 +136,21 @@ export function renderShowResult(result: CommandShowResult): void {
 		console.log("parameters:");
 		const nameWidth = Math.max(10, ...cmd.parameters.map((p) => p.name.length));
 		const reqWidth = Math.max(8, ...cmd.parameters.map((p) => (p.required ? "required" : "optional").length));
+		const typeWidth = Math.max(7, ...cmd.parameters.map((p) => effectiveParameterType(p).length));
 		for (const p of cmd.parameters) {
 			const req = p.required ? "required" : "optional";
+			const type = effectiveParameterType(p);
 			const def = p.default !== undefined ? String(p.default) : "-";
-			console.log(`  ${p.name.padEnd(nameWidth)} ${req.padEnd(reqWidth)} ${def.padEnd(10)} ${p.description ?? ""}`);
+			console.log(
+				`  ${p.name.padEnd(nameWidth)} ${req.padEnd(reqWidth)} ${type.padEnd(typeWidth)} ${def.padEnd(10)} ${p.description ?? ""}`,
+			);
+		}
+		console.log("");
+	}
+	if (cmd.secrets) {
+		console.log("secrets:");
+		for (const line of formatSecretDeclarationLines(cmd.secrets)) {
+			console.log(line);
 		}
 		console.log("");
 	}
@@ -239,5 +252,10 @@ export function renderImportResult(result: CommandImportResult): void {
 	if (!result.success) {
 		if (printedSection) console.log("");
 		console.log(`${result.error.code}: ${result.error.message}`);
+	}
+
+	if (result.success && result.warnings && result.warnings.length > 0) {
+		if (printedSection) console.log("");
+		printWarnings(result.warnings);
 	}
 }

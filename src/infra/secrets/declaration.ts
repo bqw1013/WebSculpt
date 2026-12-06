@@ -1,8 +1,22 @@
 import { SECRET_FIELDS, type SecretField, type SecretsDeclaration, type ValidationDetail } from "../../types/index.js";
 
 const SECRET_FIELD_SET = new Set<string>(SECRET_FIELDS);
-const SECRET_GROUPS = ["required", "optional"] as const;
-const SECRET_GROUP_SET = new Set<string>(SECRET_GROUPS);
+/** Canonical order of secret declaration groups. */
+export const SECRET_GROUP_ORDER = ["required", "optional"] as const;
+const SECRET_GROUP_SET = new Set<string>(SECRET_GROUP_ORDER);
+
+/** Returns declared credential fields in canonical `required` then `optional` order. */
+export function declaredSecretFields(declaration: SecretsDeclaration | undefined): SecretField[] {
+	if (!declaration) {
+		return [];
+	}
+	return SECRET_GROUP_ORDER.flatMap((group) => declaration[group] ?? []);
+}
+
+/** Whether a declaration names at least one credential field. */
+export function hasDeclaredSecretFields(declaration: SecretsDeclaration | undefined): boolean {
+	return declaredSecretFields(declaration).length > 0;
+}
 
 function addError(details: ValidationDetail[], code: string, message: string): void {
 	details.push({ code, message, level: "error" });
@@ -39,7 +53,7 @@ export function validateSecretsDeclaration(secrets: unknown, runtime: string): V
 	}
 
 	const seen = new Set<string>();
-	for (const group of SECRET_GROUPS) {
+	for (const group of SECRET_GROUP_ORDER) {
 		const value = record[group];
 		if (value === undefined) {
 			continue;
@@ -87,7 +101,7 @@ export function normalizeSecretsDeclaration(secrets: unknown): SecretsDeclaratio
 	}
 	const record = secrets as Record<string, unknown>;
 	const declaration: SecretsDeclaration = {};
-	for (const group of SECRET_GROUPS) {
+	for (const group of SECRET_GROUP_ORDER) {
 		const value = record[group];
 		if (Array.isArray(value)) {
 			declaration[group] = value.filter(

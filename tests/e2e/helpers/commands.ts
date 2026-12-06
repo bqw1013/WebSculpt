@@ -17,9 +17,10 @@ export interface CommandManifest {
 	domain: string;
 	id: string;
 	parameters?: CommandParameter[];
-	runtime?: "node";
+	runtime?: "node" | "browser";
 	requiresBrowser: boolean;
 	authRequired?: "required" | "not-required" | "unknown";
+	secrets?: { required?: string[]; optional?: string[] };
 }
 
 export interface CommandPackageBody {
@@ -87,6 +88,24 @@ export const notesDeletePackage: CommandPackageBody = {
 		parameters: [],
 		runtime: "node",
 		requiresBrowser: false,
+	},
+};
+
+/** Browser command declaring credential dependencies and mixed parameter types. */
+export const browserLoginPackage: CommandPackageBody = {
+	code: "export default async (page, params, cwd, ctx) => { return { ok: true }; }\n",
+	manifest: {
+		action: "login",
+		description: "Browser login",
+		domain: "demo",
+		id: "demo-login",
+		parameters: [
+			{ name: "wait", description: "Wait", type: "boolean" },
+			{ name: "mode", description: "Mode" },
+		],
+		runtime: "browser",
+		requiresBrowser: true,
+		secrets: { required: ["username", "password"], optional: ["totp"] },
 	},
 };
 

@@ -1,4 +1,21 @@
+import { SECRET_GROUP_ORDER } from "../../../infra/secrets/declaration.js";
+import type { SecretsDeclaration } from "../../../types/index.js";
 import type { MetaCommandResult, SecretCheckFailure, SecretCheckSuccess, SecretListResult } from "../types.js";
+
+/**
+ * Formats a secrets declaration as indented `required` and `optional` lines.
+ *
+ * Groups always render as `required` then `optional`, with an empty group as `-`.
+ * Malformed input is tolerated because raw manifests are not schema-validated here:
+ * non-array groups render as empty and non-string entries are dropped.
+ */
+export function formatSecretDeclarationLines(secrets: SecretsDeclaration): string[] {
+	return SECRET_GROUP_ORDER.map((group) => {
+		const value: unknown = secrets[group];
+		const fields = Array.isArray(value) ? value.filter((field): field is string => typeof field === "string") : [];
+		return `  ${group}: ${fields.length > 0 ? fields.join(", ") : "-"}`;
+	});
+}
 
 /** Matches a successful `secret list` result. */
 export function isSecretListResult(r: MetaCommandResult): r is SecretListResult {

@@ -329,6 +329,91 @@ describe("validateCommandSource", () => {
 		});
 	});
 
+	describe("L3 credential declaration validation", () => {
+		const browserInput = (secrets: unknown, code: string) =>
+			makeInput({
+				manifest: { runtime: "browser", requiresBrowser: true, secrets },
+				code,
+			});
+		const browserCode = (expression: string) => `export default async (page, params, cwd, ctx) => { ${expression} }`;
+		const secretErrors = (details: Array<{ code: string }>) =>
+			details.filter((detail) => detail.code === "UNDECLARED_SECRET");
+
+		it("accepts reads declared in required or optional groups", () => {
+			const details = validateCommandSource(
+				browserInput(
+					{ required: ["username", "password"], optional: ["totp"] },
+					browserCode(
+						'const a = ctx.secrets.get("username"); const b = ctx.secrets.get("password"); const c = ctx.secrets.get(\'totp\');',
+					),
+				),
+			);
+			expect(secretErrors(details)).toHaveLength(0);
+		});
+
+		it("reports an undeclared static read", () => {
+			const details = validateCommandSource(
+				browserInput({ required: ["username"] }, browserCode('const value = ctx.secrets.get("password");')),
+			);
+			expect(secretErrors(details)).toEqual([
+				expect.objectContaining({
+					code: "UNDECLARED_SECRET",
+					level: "error",
+					message: expect.stringContaining("password"),
+				}),
+			]);
+		});
+
+		it("reports a repeated undeclared read once per field", () => {
+			const details = validateCommandSource(
+				browserInput({ required: [] }, browserCode('ctx.secrets.get("password"); ctx.secrets.get("password");')),
+			);
+			expect(secretErrors(details)).toHaveLength(1);
+		});
+
+		it("recognizes whitespace around the literal argument", () => {
+			const details = validateCommandSource(
+				browserInput({ required: [] }, browserCode('ctx.secrets.get(  "password"  );')),
+			);
+			expect(secretErrors(details)).toHaveLength(1);
+		});
+
+		it("ignores dynamic expressions, template literals, escapes, and aliases", () => {
+			const cases = [
+				browserCode("ctx.secrets.get(field);"),
+				browserCode("ctx.secrets.get(`password`);"),
+				browserCode('ctx.secrets.get("pass\\u0077ord");'),
+				browserCode('ctx["secrets"].get("password");'),
+				browserCode('const store = ctx.secrets; store.get("password");'),
+			];
+			for (const code of cases) {
+				const details = validateCommandSource(browserInput({ required: [] }, code));
+				expect(secretErrors(details)).toHaveLength(0);
+			}
+		});
+
+		it("requires ctx to be the receiver, not a suffix or property of another object", () => {
+			const cases = [
+				browserCode('actx.secrets.get("password");'),
+				browserCode('this.ctx.secrets.get("password");'),
+				browserCode('options.ctx.secrets.get("password");'),
+			];
+			for (const code of cases) {
+				const details = validateCommandSource(browserInput({ required: [] }, code));
+				expect(secretErrors(details)).toHaveLength(0);
+			}
+		});
+
+		it("does not apply static secret inference to node commands", () => {
+			const details = validateCommandSource(
+				makeInput({
+					code: 'export default async function(ctx) { return ctx.secrets.get("password"); }',
+				}),
+			);
+			expect(secretErrors(details)).toHaveLength(0);
+		});
+	});
+
 	describe("asset completeness checks", () => {
 		it("warns on missing README", () => {
 			const details = validateCommandSource(makeInput({ hasReadme: false }));

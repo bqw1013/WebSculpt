@@ -76,8 +76,12 @@ describe("command draft", () => {
 		expect(manifest.authRequired).toBe("unknown");
 
 		const code = await readFile(join(payload.draftPath, "command.js"), "utf-8");
-		expect(code).toContain("export default async (page, params, cwd)");
+		expect(code).toContain("export default async (page, params, cwd, ctx)");
 		expect(code).not.toContain("import");
+
+		const readme = await readFile(join(payload.draftPath, "README.md"), "utf-8");
+		expect(readme).not.toContain("EMPTY_RESULT");
+		expect(readme).toContain("## Common Error Codes");
 	});
 
 	it("pre-fills manifest parameters and command.js variable assignments with --param", async () => {

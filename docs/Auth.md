@@ -184,6 +184,8 @@ backend: keepassxc (ready)
 | **`optional`** | 未填不算缺失 | 读不到返回 `undefined` |
 | **未声明** | 不检查 | 无权读取（未写 `secrets` 时不注入 `ctx.secrets`） |
 
+`command validate`、`command create`、`command import` 与 `capture validate` 共用同一套 L3 校验：浏览器命令中可静态识别的单双引号读取（如 `ctx.secrets.get("password")`）若未在 `required` 或 `optional` 中声明，会返回 `UNDECLARED_SECRET`。模板字符串、转义字段、动态表达式、方括号访问以及把 `ctx.secrets` 赋给别名的写法不参与静态推断，仍由运行时按声明放行或拒绝。
+
 需要无值开关的命令（如人工登录的 `wait`）在 `parameters` 中显式声明 `type`：
 
 ```jsonc
@@ -343,7 +345,7 @@ export default async (page, params, cwd, ctx) => {
    websculpt secret check
    ```
 
-   若存在尚未录入的平台记录或必填字段，`secret check` 会列出缺失清单，按提示在 KeePassXC 中补齐即可。
+   若存在尚未录入的平台记录或必填字段，`secret check` 会列出缺失清单，按提示在 KeePassXC 中补齐即可。非 dry-run 导入实际安装或覆盖了声明凭据的命令时，CLI 也会返回 `SECRETS_CHECK_RECOMMENDED` 提示，提醒执行上述核对。
 
 ::: warning 浏览器会话不可跨系统复制
 浏览器登录态（Cookie）绑定当前系统密钥，不可跨操作系统直接复制 Profile。跨系统换机时仅同步 `.kdbx` 密码库，浏览器会话需在新机器重建（账密平台可直接用 `<domain>/login` 自动恢复）。

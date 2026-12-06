@@ -101,9 +101,9 @@ describe("handleCommandDraft", () => {
 		expect(manifest.authRequired).toBe("unknown");
 	});
 
-	it("generates browser command template with (page, params, cwd) signature", () => {
+	it("generates browser command template with (page, params, cwd, ctx) signature", () => {
 		const template = generateBrowserTemplate([{ name: "url", required: true }]);
-		expect(template).toContain("async (page, params, cwd) => {");
+		expect(template).toContain("async (page, params, cwd, ctx) => {");
 	});
 
 	it("generates manifest with requiresBrowser true for browser runtime", async () => {

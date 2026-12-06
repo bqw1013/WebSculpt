@@ -184,6 +184,8 @@ A command that needs to read the password vault declares the required fields via
 | **`optional`** | Empty is not treated as missing | Returns `undefined` when unreadable |
 | **Undeclared** | Not checked | No read permission (`ctx.secrets` is not injected when `secrets` is absent) |
 
+`command validate`, `command create`, `command import`, and `capture validate` share the same L3 check: in browser commands, a simple, unescaped single- or double-quoted read such as `ctx.secrets.get("password")` that is not declared in `required` or `optional` returns `UNDECLARED_SECRET`. Template literals, escaped field names, dynamic expressions, bracket access, and aliasing `ctx.secrets` are outside static inference; the runtime still authorizes or rejects them against the declaration.
+
 Commands that need a valueless switch (such as the manual-login `wait`) declare `type` explicitly in `parameters`:
 
 ```jsonc
@@ -343,7 +345,7 @@ Command assets and credential data are strictly separated. When changing devices
    websculpt secret check
    ```
 
-   If any platform records or required fields are not yet entered, `secret check` lists the missing items; fill them in KeePassXC following the prompts.
+   If any platform records or required fields are not yet entered, `secret check` lists the missing items; fill them in KeePassXC following the prompts. When a non-dry-run import actually installs or overwrites a command that declares credentials, the CLI also returns a `SECRETS_CHECK_RECOMMENDED` reminder to run the same check.
 
 ::: warning Browser sessions cannot be copied across systems
 Browser login state (cookies) is bound to the current system key and a profile cannot be copied directly across operating systems. When changing machines across systems, sync only the `.kdbx` vault; the browser session must be rebuilt on the new machine (account/password platforms can be restored automatically with `<domain>/login`).

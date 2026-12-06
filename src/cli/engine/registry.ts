@@ -1,51 +1,76 @@
 import { existsSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { getAppVersion, readIndex, rebuildIndex } from "./command-discovery/index-persistence.js";
 import { scanAllCommands, scanCommands } from "./command-discovery/scanner.js";
-import { type ResolvedCommand, toResolvedCommand } from "./contract.js";
+import { type RegistryIndex, type ResolvedCommand, toResolvedCommand } from "./contract.js";
 import { getBuiltinCommandsDir } from "./paths.js";
 
 let cachedCommands: ResolvedCommand[] | null = null;
 
+/** Returns the stable `domain/action` identity of a command entry. */
+function commandKey(entry: { manifest: { domain: string; action: string } }): string {
+	return `${entry.manifest.domain}/${entry.manifest.action}`;
+}
+
 /**
- * Loads the registry from the index (or rebuilds if missing/corrupted/stale)
- * and populates the in-memory cache.
+ * Detects drift between packaged builtin commands and the cached index.
+ *
+ * A packaged builtin shadowed by an indexed user command is ignored because the
+ * user command is the effective entry. Every other packaged builtin must match
+ * its indexed manifest and runtime, and the index must not contain a builtin
+ * that is no longer packaged. Any difference means the index must be rebuilt.
+ */
+export function hasBuiltinRegistryDrift(
+	indexedEntries: RegistryIndex["commands"],
+	scannedBuiltins: ResolvedCommand[],
+): boolean {
+	const userKeys = new Set<string>();
+	const indexedBuiltins: RegistryIndex["commands"] = [];
+	for (const entry of indexedEntries) {
+		if (entry.source === "user") {
+			userKeys.add(commandKey(entry));
+		} else {
+			indexedBuiltins.push(entry);
+		}
+	}
+	const indexedByKey = new Map(indexedBuiltins.map((entry) => [commandKey(entry), entry]));
+
+	for (const scanned of scannedBuiltins) {
+		const key = commandKey(scanned);
+		if (userKeys.has(key)) {
+			continue;
+		}
+		const indexed = indexedByKey.get(key);
+		if (!indexed) {
+			return true;
+		}
+		if (indexed.runtime !== scanned.runtime || !isDeepStrictEqual(indexed.manifest, scanned.manifest)) {
+			return true;
+		}
+	}
+
+	const scannedKeys = new Set(scannedBuiltins.map(commandKey));
+	return indexedBuiltins.some((entry) => !scannedKeys.has(commandKey(entry)));
+}
+
+/**
+ * Loads the registry from the index, rebuilding when it is missing, corrupted,
+ * written by another app version, or out of sync with packaged builtins.
+ *
+ * Reuse compares only packaged builtins; user-command content is not revalidated.
  */
 export async function loadRegistry(): Promise<void> {
 	const appVersion = await getAppVersion();
 	const index = await readIndex();
 	if (index && index.appVersion === appVersion) {
-		const builtinDir = getBuiltinCommandsDir();
-		const builtinScanned = await scanCommands(builtinDir, "builtin");
-		const builtinInIndex = index.commands.filter((c) => c.source === "builtin");
-		const toKey = (c: { manifest: { domain: string; action: string } }) =>
-			`${c.manifest.domain}/${c.manifest.action}`;
-		const scannedKeys = new Set(builtinScanned.map(toKey));
-		const indexKeys = new Set(builtinInIndex.map(toKey));
-		const builtinChanged =
-			scannedKeys.size !== indexKeys.size ||
-			[...scannedKeys].some((k) => !indexKeys.has(k)) ||
-			builtinScanned.some((s) => {
-				const indexed = builtinInIndex.find(
-					(i) => i.manifest.domain === s.manifest.domain && i.manifest.action === s.manifest.action,
-				);
-				return (
-					!indexed ||
-					indexed.manifest.requiresBrowser !== s.manifest.requiresBrowser ||
-					indexed.runtime !== s.runtime
-				);
-			});
-		if (!builtinChanged) {
+		const builtinScanned = await scanCommands(getBuiltinCommandsDir(), "builtin");
+		if (!hasBuiltinRegistryDrift(index.commands, builtinScanned)) {
 			cachedCommands = index.commands.map(toResolvedCommand);
 			return;
 		}
-		const commands = await scanAllCommands();
-		cachedCommands = commands;
-		await rebuildIndex();
-	} else {
-		const commands = await scanAllCommands();
-		cachedCommands = commands;
-		await rebuildIndex();
 	}
+	cachedCommands = await scanAllCommands();
+	await rebuildIndex();
 }
 
 /** Clears the in-memory registry cache. */

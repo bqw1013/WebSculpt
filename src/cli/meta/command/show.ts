@@ -46,6 +46,7 @@ export async function handleCommandShow(
 		RUNTIME_SYSTEM_PREREQUISITES[resolved.runtime as import("../../../types/index.js").CommandRuntime] ?? [];
 	const manifestPrereqs = resolved.manifest.prerequisites ?? [];
 	const prerequisites = [...systemPrereqs, ...manifestPrereqs];
+	const secrets = resolved.manifest.secrets;
 
 	const result: CommandShowResult = {
 		success: true,
@@ -63,6 +64,7 @@ export async function handleCommandShow(
 			assets,
 			requiresBrowser: resolved.manifest.requiresBrowser,
 			authRequired: resolved.manifest.authRequired,
+			...(secrets !== undefined ? { secrets } : {}),
 		},
 	};
 

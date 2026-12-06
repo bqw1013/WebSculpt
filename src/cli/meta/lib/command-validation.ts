@@ -1,5 +1,9 @@
 import { builtinModules } from "node:module";
-import { validateSecretsDeclaration } from "../../../infra/secrets/declaration.js";
+import {
+	declaredSecretFields,
+	normalizeSecretsDeclaration,
+	validateSecretsDeclaration,
+} from "../../../infra/secrets/declaration.js";
 import type { ValidationDetail } from "../../../types/index.js";
 import {
 	getExportContract,
@@ -15,6 +19,7 @@ const INLINE_IMPORT_REGEX = /await\s+import\s*\(/;
 const EXPORT_DEFAULT_REGEX = /export\s+default/;
 const EXPORT_COMMAND_REGEX = /export\s+(?:(?:const|let|var)\s+command|(?:async\s+)?function\s+command)\b/;
 const PARAM_ACCESS_REGEX = /params\.([a-zA-Z_$][a-zA-Z0-9_$]*)/g;
+const SECRET_ACCESS_REGEX = /(?<![\w$.])ctx\.secrets\.get\(\s*(['"])([^'"\\]+)\1\s*\)/g;
 const IMPORT_FROM_REGEX = /import\s+.*?from\s+['"]([^'"]+)['"]/g;
 const IMPORT_SIDE_EFFECT_REGEX = /import\s+['"]([^'"]+)['"]/g;
 
@@ -276,6 +281,32 @@ function validateL2Compliance(code: string, details: ValidationDetail[]): void {
 	}
 }
 
+/**
+ * Reports statically identifiable secret reads that the manifest does not declare.
+ *
+ * Only direct `ctx.secrets.get("field")` calls with a simple, unescaped quoted
+ * literal are inferred. Dynamic expressions, template literals, escape sequences,
+ * bracket notation, and aliased contexts remain subject to runtime authorization.
+ */
+function validateSecretUsage(manifest: Record<string, unknown>, code: string): ValidationDetail[] {
+	const declared = new Set<string>(declaredSecretFields(normalizeSecretsDeclaration(manifest.secrets)));
+	const details: ValidationDetail[] = [];
+	const reported = new Set<string>();
+	for (const match of code.matchAll(SECRET_ACCESS_REGEX)) {
+		const field = match[2];
+		if (field === undefined || declared.has(field) || reported.has(field)) {
+			continue;
+		}
+		reported.add(field);
+		addError(
+			details,
+			"UNDECLARED_SECRET",
+			`Code reads ctx.secrets.get("${field}") but it is not declared in manifest.secrets.required or manifest.secrets.optional`,
+		);
+	}
+	return details;
+}
+
 function validateL3Contract(manifest: Record<string, unknown>, code: string, details: ValidationDetail[]): void {
 	const runtime = normalizeRuntime(manifest.runtime as string | undefined);
 
@@ -328,6 +359,11 @@ function validateL3Contract(manifest: Record<string, unknown>, code: string, det
 				`Code accesses params.${name} but it is not declared in manifest.parameters`,
 			);
 		}
+	}
+
+	if (runtime === "browser") {
+		// Only browser commands receive a secrets context; other runtimes reject secret declarations at L1.
+		details.push(...validateSecretUsage(manifest, code));
 	}
 
 	const lineCount = code.split("\n").length;

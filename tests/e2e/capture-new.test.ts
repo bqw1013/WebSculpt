@@ -139,10 +139,16 @@ describe("capture new", () => {
 			"utf8",
 		);
 
+		const readme = await readFile(
+			join(workDir, ".websculpt/captures", "browser-capture", "draft", "README.md"),
+			"utf8",
+		);
+
 		expect(result.exitCode).toBe(0);
 		expect(payload.success).toBe(true);
 		expect(payload.capture?.runtime).toBe("browser");
-		expect(commandJs).toContain("export default async (page, params, cwd)");
+		expect(commandJs).toContain("export default async (page, params, cwd, ctx)");
+		expect(readme).not.toContain("EMPTY_RESULT");
 	});
 
 	it("rejects invalid capture names", async () => {
