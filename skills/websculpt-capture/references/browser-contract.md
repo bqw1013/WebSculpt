@@ -7,15 +7,15 @@
 入口文件为 `command.js`，必须使用标准 ESM default export。
 
 ```js
-export default async function (page, params, cwd) {
+export default async (page, params, cwd, ctx) => {
   return {};
-}
+};
 ```
 
 签名：
 
 ```text
-async (page, params, cwd) => unknown
+async (page, params, cwd, ctx) => unknown
 ```
 
 此签名必须与 `capture new` 生成的模板保持一致，不得改为命名导出、普通函数声明或调整参数顺序。
@@ -44,6 +44,8 @@ daemon 通过动态 `import()` 加载命令模块，并用时间戳查询参数�
 
 命令函数接收第三个参数 `cwd`，即调用该命令时 CLI 所在的当前工作目录。由于 browser runtime 在 daemon 进程中执行，命令内的 `process.cwd()` 不一定等于用户当前目录。若命令需要读写本地文件（如下载、保存截图），请使用 `path.resolve(cwd, relativePath)` 将相对路径解析为绝对路径。
 
+命令函数接收第四个参数 `ctx`，提供运行时认证与会话能力（`ctx.secrets.get`、`ctx.waitUntil`、`ctx.clearDomainStorage`）；仅在使用这些能力或编写认证命令时另读 `auth-contract.md`。
+
 限制：
 
 - `console.log` 输出到 daemon 进程，CLI 用户通常看不到；调试信息应通过返回值带出。
@@ -60,6 +62,7 @@ daemon 通过动态 `import()` 加载命令模块，并用时间戳查询参数�
 | 禁止 inline import | 不得使用 `await import(...)` 形式的动态导入 | `INLINE_IMPORT_FORBIDDEN` |
 | 禁止非法模块导入 | 只能 import Node.js 内置模块 | `ILLEGAL_IMPORT_FORBIDDEN` |
 | 参数声明一致性 | `params.xxx` 必须在 `manifest.parameters` 中声明 | `UNDECLARED_PARAM` |
+| 凭据声明一致性 | 静态可识别的 `ctx.secrets.get("...")` 必须在 `manifest.secrets` 中声明 | `UNDECLARED_SECRET` |
 
 ## 5. 返回值
 
@@ -99,7 +102,7 @@ error.code = "DRIFT_DETECTED";
 throw error;
 ```
 
-基础设施错误如 `BROWSER_ATTACH_REQUIRED`、`DAEMON_BUSY`、`COMMAND_TIMEOUT` 由 runner 或 daemon 产生，命令代码不需要抛出。
+基础设施与运行时错误如 `BROWSER_ATTACH_REQUIRED`、`DAEMON_BUSY`、`COMMAND_TIMEOUT`、`SECRETS_UNAVAILABLE`、`SECRET_NOT_FOUND`、`COMMAND_CANCELLED`、`CLIENT_DISCONNECTED` 由 runner 或 daemon 产生，命令代码不需要主动抛出（注意不要吞错）。
 
 ## 性能与稳定性建议
 
@@ -121,7 +124,7 @@ throw error;
 ### 代码质量
 
 - [ ] 使用 `export default` 导出异步函数。
-- [ ] 签名为 `async (page, params, cwd) => unknown`。
+- [ ] 签名为 `async (page, params, cwd, ctx) => unknown`。
 - [ ] 不关闭注入的 `page`。
 - [ ] 参数转换显式。
 - [ ] 没有代码内 default 覆盖 manifest default。
@@ -129,7 +132,7 @@ throw error;
 - [ ] 返回值可序列化。
 - [ ] 错误码明确。
 - [ ] 实现没有超出 evidence。
-- [ ] 保留模板生成的箭头函数签名和 `page` / `params` / `cwd` 参数顺序。
+- [ ] 保留模板生成的箭头函数签名和 `page` / `params` / `cwd` / `ctx` 参数顺序。
 - [ ] 如需文件 I/O，使用 `path.resolve(cwd, ...)` 解析路径。
 - [ ] 已消除所有 `TODO:` 标记及占位返回值（如 `return { ok: true };`）。
 

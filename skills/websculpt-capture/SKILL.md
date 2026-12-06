@@ -191,52 +191,56 @@ finalize 前，先将这些测试的具体命令写入 `testScenarios`，确认�
 
 ### `manifest.json`
 
-`capture new` 已自动生成 identity 字段（id、domain、action、runtime）和 `requiresBrowser`，打开文件即可见。
+`capture new` 已自动生成 identity 字段（`id`、`domain`、`action`、`runtime`）和 `requiresBrowser`，需要补充以下字段：
 
-你需要补充的内容：
-- `description`：非空描述。`capture status` 以此判断 manifest 是否完成。
-  - 要求：说明命令做什么、需要什么输入、返回什么结果，长度适中。命令列表中会展示此描述，太简短或模糊会导致使用者看不懂。
-- `parameters`：根据 `command.js` 中实际使用的 `params.xxx` 声明，name 不可重复。
+| 字段 | 范围 | 说明 |
+|------|------|------|
+| `description` | 必填 | 说明做什么、输入与输出，长度适中（`capture status` 凭此判定完成） |
+| `parameters` | 按需 | 与 `command.js` 中 `params.xxx` 一致，name 不可重复；无值开关声明 `"type": "boolean"`（默认 `"string"`） |
+| `authRequired` | 建议显式填写 | `"required"`（需登录）/ `"not-required"`（公开），不建议保留默认 `"unknown"` |
+| `secrets` | 可选（仅 `browser`） | `{ "required": [...], "optional": [...] }`，仅允许 `username`、`password`、`totp` |
 
-  示例：
+示例：
 
-  ```json
-  "parameters": [
-    { "name": "query", "description": "搜索关键词", "required": true },
-    { "name": "limit", "description": "返回数量", "required": false, "default": 10 }
-  ]
-  ```
-- `authRequired`：命令是否需要登录/认证。
-  - `"required"`：需要登录（如访问个人数据）
-  - `"not-required"`：不需要登录（如公开 API）
-  - `"unknown"`：默认值，不建议保留
+```json
+"parameters": [
+  { "name": "query", "description": "搜索关键词", "required": true },
+  { "name": "limit", "description": "返回数量", "required": false, "default": 10 },
+  { "name": "wait", "type": "boolean", "description": "等待人工验证" }
+],
+"secrets": {
+  "required": ["username", "password"],
+  "optional": ["totp"]
+}
+```
 
 关键约束：
-- `command.js` 中访问的 `params.xxx` 必须在 `parameters` 中声明，否则 `capture validate` 报错。
+- `command.js` 中访问的 `params.xxx` 与 `ctx.secrets.get("...")` 必须在 manifest 中声明，否则 `capture validate` 报错。
 - manifest 中已声明 `default` 的参数，不要在 `command.js` 中再写 fallback。
 
 ### `command.js`
 
-**阅读先决条件**：在编辑 `draft/command.js` 之前，**必须**阅读对应 runtime 的 contract 文档（`skills/websculpt-capture/references/node-contract.md` 或 `browser-contract.md`）。阅读完成后将 `CaptureSession.contractRead` 设为 `true`。`contractRead` 为 `false` 时，禁止编辑或修改 `command.js`。
+编辑 `draft/command.js` 前必须先读对应契约，并将 `CaptureSession.contractRead` 设为 `true`：
 
-导出格式：`export default async function(params)`（node）或 `export default async (page, params, cwd)`（browser）。
+| 场景 | 导出签名 | 必读契约 |
+|------|---------|---------|
+| `node` runtime | `export default async function(params)` | `skills/websculpt-capture/references/node-contract.md` |
+| `browser` runtime | `export default async (page, params, cwd, ctx)` | `skills/websculpt-capture/references/browser-contract.md` |
+| 认证命令（`auth-status` / `login` / `logout`）或声明 `secrets` | 同 `browser` | 另读 `skills/websculpt-capture/references/auth-contract.md` |
 
 核心约束：
-- 参数值都是字符串，数字用 `parseInt`/`parseFloat`，布尔用 `=== "true"`。
-- 返回值须为可序列化纯数据。
-- 业务错误：`const err = new Error("[CODE] 消息"); err.code = "CODE"; throw err;`
+- 参数值均为字符串：数字用 `parseInt`/`parseFloat`，布尔用 `=== "true"`。
+- 返回值须为可序列化纯数据；业务错误按 `const err = new Error("[CODE] 消息"); err.code = "CODE"; throw err;` 抛出。
 - 只能 import Node.js 内置模块，禁止第三方依赖和 inline import。
-- **模板骨架保留**：`capture new` 生成的 `command.js` 中的导出格式和函数签名是 runtime contract 的硬性约定，必须原样保留。只替换 `TODO:` 注释及占位逻辑（如 `return { ok: true };`），不得修改导出方式、函数签名或参数顺序。
-- **优先复用 explore 验证结果**：编写 `command.js` 时应优先参考 explore 阶段已跑通的路径。验证过的选择器、API endpoint、交互步骤和失败信号，应在代码中优先复用；若发现已验证路径与当前实现有冲突，应回溯检查 explore 记录是否完整，而非直接弃用已验证路径凭猜测重新编写。
-
-详细规范见 `skills/websculpt-capture/references/node-contract.md` 或 `skills/websculpt-capture/references/browser-contract.md`（按 runtime）。
+- 原样保留 `capture new` 生成的导出方式、函数签名与参数顺序，只替换 `TODO:` 及占位逻辑。
+- 优先复用 explore 阶段已验证的选择器、API、交互步骤和失败信号；发现冲突时回溯核查 explore 记录，不凭猜测重写。
 
 ### 错误码
 
 命令必须对失败路径做完整覆盖，且仅允许使用封闭清单内的 code。
 
 - **覆盖率**：所有可预期失败分支（参数校验、资源寻址、环境前置、限流与封锁、网络与超时、结构漂移、动作执行失败）都必须抛出清单内 code；禁止静默吞错或以 `ok: false` 代替。
-- **封闭清单**：仅允许使用本节清单内的 14 个 code；清单外 code 视为违约，需要新 code 时先修订本标准。
+- **封闭清单**：仅允许使用本节清单内的 15 个 code；清单外 code 视为违约，需要新 code 时先修订本标准。
 - **命名**：大写蛇形；code 仅标识失败类别，参数名、站点名、命令名等定位信息写入 `message`，不进入 code。
 
 **封闭清单**
@@ -246,8 +250,9 @@ finalize 前，先将这些测试的具体命令写入 `testScenarios`，确认�
 | 修正请求后重试 | `INVALID_PARAM` | 参数非法：类型、范围、枚举或 URL 形态不符；请求量超过上限 | 修正请求后重试 |
 | 修正请求后重试 | `MISSING_PARAM` | 必填参数缺失或为空 | 补充参数后重试 |
 | 修正请求后重试 | `NOT_FOUND` | 目标资源不存在：页面、条目、用户、话题、标签页、未开播直播间 | 修正寻址或跳过该条目 |
-| 修复执行环境后重试 | `AUTH_REQUIRED` | 无可用会话，需人工登录 | 完成登录后重试 |
-| 修复执行环境后重试 | `AUTH_EXPIRED` | 会话、token 或 cookie 曾有效、现已失效 | 刷新凭据后重试 |
+| 修复执行环境后重试 | `AUTH_REQUIRED` | 无可用会话 | 调用 `<domain>/login` 或完成登录后重试 |
+| 修复执行环境后重试 | `AUTH_EXPIRED` | 会话、token 或 cookie 曾有效、现已失效 | 调用 `<domain>/login` 续期或刷新凭据后重试 |
+| 修复执行环境后重试 | `MANUAL_LOGIN_REQUIRED` | `<domain>/login` 遇扫码、短信、滑块、Magic Link 或 `--wait` 未完成 | 展示 `loginUrl` 或运行 `login --wait` 完成验证 |
 | 修复执行环境后重试 | `BROWSER_ATTACH_REQUIRED` | 浏览器会话未接入 | 接入浏览器后重试 |
 | 修复执行环境后重试 | `TOOL_MISSING` | 外部依赖缺失（如 yt-dlp） | 安装依赖后重试 |
 | 退避后重试 | `RATE_LIMITED` | 被明确限流：429、too many requests、daemon 忙 | 等待后原样重试 |

@@ -56,6 +56,7 @@ websculpt command show <domain> <action> --include-readme
 
 **调用已有命令时的注意事项**：
 - 若调用失败，先检查是不是参数传错了。对照 `--help` 或 `command show` 的输出修正参数后必须再次尝试，至少尝试两次不同的参数组合。只有多次尝试均失败且确认不是参数问题时，才判断为命令不可用。
+- 若命令返回 `AUTH_REQUIRED` 或 `AUTH_EXPIRED`，不要直接放弃已有命令，先查看该 `domain` 是否已有 `<domain>/login`：有则先执行 `websculpt <domain> login`（不带 `--wait`）尝试自动续期，成功后重跑原命令；若返回 `MANUAL_LOGIN_REQUIRED`，在后台启动 `websculpt <domain> login --wait`（避免同步阻塞导致无法向用户输出提示），立即告知用户前往浏览器打开的登录页（附 `loginUrl`）完成扫码或验证，待该命令成功后重跑原命令；若返回密码库相关错误，按报错提示告知用户处理；若无 `<domain>/login`，引导用户在浏览器中手动登录后重试。
 - 若命令返回需要浏览器环境（如提示 `BROWSER_ATTACH_REQUIRED`），立即停止，告知用户需要在 Chrome 中打开 `chrome://inspect/#remote-debugging` 并勾选允许远程调试，保持浏览器打开后重试。同时告知用户：浏览器自动化存在被目标站点检测的风险，可能导致账号风控或访问受限。不要自行尝试启动 daemon 或 attach 浏览器来绕过。只有用户明确说"不用这个命令"或"我自己处理"，才放弃该命令并进入外部工具探索。若用户明确拒绝，后续同一会话中遇到需要浏览器的命令库命令时直接跳过，不再反复询问。
 - 若命令库已有命令需要浏览器执行，你不需要阅读 `guide.md`，也不需要操作浏览器。该命令由 **WebSculpt daemon**（独立于 `@playwright/cli` 的后台进程）执行。
 
@@ -91,6 +92,8 @@ websculpt explore new <name> --intent "<目标描述>"
 - 不具备可参数化的特征，每次执行所需的步骤或输入完全不同（无法转换为 CLI 命令）
 
 排除后若发现可复用路径，在 `trace.md` 的 `## Assessment` 中填写命令契约（按模板注释的格式要求和校验规则填写），**但不要填写 `### Confirmation`**。注意：可复用路径必须在 `Tool Trace` 中有对应的成功数据记录作为依据，没有数据样本凭空臆测的契约视为无效。
+
+若目标平台需要登录，**不要把登录步骤揉进业务采集命令**：业务命令只管业务本身（未登录时返回 `AUTH_REQUIRED`），需要管理登录态时单独提出 `<domain>/auth-status`、`<domain>/login`、`<domain>/logout` 候选。探索账密 `login` 时仍不得向用户索要密码，验证完登录页表单选择器和登录态检测方式即可作为候选，实际账密提交留到 `capture` 阶段通过 KeePassXC 实测。
 
 若判定为无候选，在 Candidate 中标记 `"No candidate identified"`。
 
