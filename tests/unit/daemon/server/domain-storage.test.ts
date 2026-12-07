@@ -2,6 +2,7 @@ import type { Browser, CDPSession, Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createClearDomainStorage,
+	parseClearDomainStorageOptions,
 	parseDomainStorageTargets,
 	resolveLocalStorageOrigins,
 } from "../../../../src/daemon/server/executor/domain-storage.js";
@@ -102,21 +103,85 @@ describe("resolveLocalStorageOrigins", () => {
 	});
 });
 
+describe("parseClearDomainStorageOptions", () => {
+	it("defaults to skipping cookies when options or cookies are omitted or false", () => {
+		expect(parseClearDomainStorageOptions(undefined)).toEqual({ mode: "none" });
+		expect(parseClearDomainStorageOptions({})).toEqual({ mode: "none" });
+		expect(parseClearDomainStorageOptions({ cookies: false })).toEqual({ mode: "none" });
+	});
+
+	it("accepts cookies: true for full domain cookie clearing", () => {
+		expect(parseClearDomainStorageOptions({ cookies: true })).toEqual({ mode: "all" });
+	});
+
+	it("accepts and deduplicates a non-empty array of cookie names", () => {
+		expect(parseClearDomainStorageOptions({ cookies: ["sid", "uid", "sid"] })).toEqual({
+			mode: "names",
+			names: ["sid", "uid"],
+		});
+	});
+
+	it.each([null, "cookies", 123, ["sid"]])("rejects non-object options %j", (options) => {
+		expect(() => parseClearDomainStorageOptions(options)).toThrow(/options must be an object/);
+	});
+
+	it.each([{ cookie: ["sid"] }, { clearCookies: true }, { cookies: true, extra: 1 }])(
+		"rejects unknown option keys %j",
+		(options) => {
+			expect(() => parseClearDomainStorageOptions(options)).toThrow(/Unknown clearDomainStorage option/);
+		},
+	);
+
+	it.each([
+		{ cookies: [] },
+		{ cookies: [""] },
+		{ cookies: ["   "] },
+		{ cookies: [" sid"] },
+		{ cookies: ["sid "] },
+		{ cookies: [123] },
+		{ cookies: "sid" },
+	])("rejects invalid options.cookies %j", (options) => {
+		expect(() => parseClearDomainStorageOptions(options)).toThrow(/options\.cookies|Invalid cookie name/);
+	});
+});
+
 describe("createClearDomainStorage", () => {
-	it("clears each Cookie domain exactly without merging leading dots", async () => {
+	it("leaves cookies untouched by default and clears only localStorage and sessionStorage", async () => {
+		const { clear, clearCookies, send, page } = setup();
+
+		await clear(["github.com"]);
+
+		expect(clearCookies).not.toHaveBeenCalled();
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(page.evaluate).toHaveBeenCalledTimes(1);
+	});
+
+	it("clears each Cookie domain once without merging leading dots when cookies: true is passed", async () => {
 		const { clear, clearCookies } = setup();
 
-		await clear(["github.com", ".github.com"]);
+		await clear(["GitHub.com", "github.com", ".github.com"], { cookies: true });
 
 		expect(clearCookies).toHaveBeenCalledTimes(2);
 		expect(clearCookies).toHaveBeenNthCalledWith(1, { domain: "github.com" });
 		expect(clearCookies).toHaveBeenNthCalledWith(2, { domain: ".github.com" });
 	});
 
-	it("matches mixed-case input against the lowercase Cookie domain", async () => {
+	it("clears only named cookies on each target domain when cookies is a string array", async () => {
 		const { clear, clearCookies } = setup();
 
-		await clear(["GitHub.com"]);
+		await clear(["GitHub.com", ".github.com"], { cookies: ["user_session", "logged_in"] });
+
+		expect(clearCookies).toHaveBeenCalledTimes(4);
+		expect(clearCookies).toHaveBeenNthCalledWith(1, { domain: "github.com", name: "user_session" });
+		expect(clearCookies).toHaveBeenNthCalledWith(2, { domain: "github.com", name: "logged_in" });
+		expect(clearCookies).toHaveBeenNthCalledWith(3, { domain: ".github.com", name: "user_session" });
+		expect(clearCookies).toHaveBeenNthCalledWith(4, { domain: ".github.com", name: "logged_in" });
+	});
+
+	it("matches mixed-case input against the lowercase Cookie domain when cookies: true", async () => {
+		const { clear, clearCookies } = setup();
+
+		await clear(["GitHub.com"], { cookies: true });
 
 		expect(clearCookies).toHaveBeenCalledWith({ domain: "github.com" });
 	});
@@ -203,6 +268,14 @@ describe("createClearDomainStorage", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
+	it("rejects invalid options before touching cookies or storage", async () => {
+		const { clear, clearCookies, send } = setup();
+
+		await expect(clear(["github.com"], { cookies: [] })).rejects.toMatchObject({ code: "COMMAND_EXECUTION_ERROR" });
+		expect(clearCookies).not.toHaveBeenCalled();
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it("propagates a cookie failure without starting CDP or page work", async () => {
 		const { clear, send, page } = setup({
 			clearCookies: async () => {
@@ -210,7 +283,7 @@ describe("createClearDomainStorage", () => {
 			},
 		});
 
-		await expect(clear(["github.com"])).rejects.toThrow("cookie clear failed");
+		await expect(clear(["github.com"], { cookies: true })).rejects.toThrow("cookie clear failed");
 		expect(send).not.toHaveBeenCalled();
 		expect(page.evaluate).not.toHaveBeenCalled();
 	});

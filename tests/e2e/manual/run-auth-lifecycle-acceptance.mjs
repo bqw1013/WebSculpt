@@ -574,7 +574,7 @@ function buildLogoutCommand() {
 		"  if (!status.loggedIn) return { loggedOut: true, serverCalls: 0, storage: null, remainingCookies: null };",
 		'  await page.goto(base + "/logout", { waitUntil: "domcontentloaded" });',
 		'  await page.goto(base + "/storage", { waitUntil: "domcontentloaded" });',
-		"  await ctx.clearDomainStorage(domains);",
+		"  await ctx.clearDomainStorage(domains, { cookies: true });",
 		"  const storage = await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }));",
 		"  const cookies = await page.context().cookies();",
 		"  const remaining = cookies.filter((cookie) => domains.some((domain) => {",

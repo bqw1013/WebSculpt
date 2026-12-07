@@ -210,8 +210,10 @@ export default async (page, params, cwd, ctx) => {
   // 返回 { ok: true, value } 或 { ok: false, reason: "timeout" | "aborted" | "page_closed" }
   const res = await ctx.waitUntil(check, { timeoutMs: 120000, intervalMs: 1000 });
 
-  // 清除指定站点域名下的 Cookie、localStorage 与 sessionStorage
-  await ctx.clearDomainStorage(["github.com", ".github.com"]);
+  // 默认清除指定域名的 localStorage 与当前页 sessionStorage（不动 Cookie）
+  await ctx.clearDomainStorage(["github.com"]);
+  // 若服务端注销后仍有残留认证 Cookie，按名称显式清理（或传 cookies: true 清全域）
+  await ctx.clearDomainStorage(["github.com", ".github.com"], { cookies: ["user_session"] });
 };
 ```
 
@@ -219,12 +221,12 @@ export default async (page, params, cwd, ctx) => {
 | :--- | :--- | :--- |
 | `ctx.secrets.get(field)` | 账密自动登录 | 首次调用时才解锁密码库；输出与异常中的 `password` / `totp` 自动脱敏为 `***`（保留 `username`） |
 | `ctx.waitUntil(check, options?)` | 扫码等交互式等待 | 立即首检、检测不重叠；统一监听超时、协作取消与手动关页。等待本身不关闭页面，`login` 页签由执行器在任意退出路径关闭 |
-| `ctx.clearDomainStorage(domains)` | `logout` 清理本地会话 | Cookie domain 精确匹配；仅清理可定位 origin 的 localStorage 与当前注入页的 sessionStorage，不影响其他平台及共享主账号 |
+| `ctx.clearDomainStorage(domains, options?)` | `logout` 清理本地会话 | 默认仅清 `localStorage` 与当前页 `sessionStorage`；按需通过 `options.cookies` 精准删指定 Cookie，避免误删风控通行证，且不影响其他平台及共享主账号 |
 
 补充边界：
 
 - `ctx.waitUntil()` 的 `timeoutMs` / `intervalMs` 须为有限正数；`check` 抛出的异常原样传播，不会转为未登录、超时或关页。
-- `ctx.clearDomainStorage()` 的 Cookie domain 大小写不敏感（`github.com` 与 `.github.com` 互不包含），不清除 IndexedDB 或 Service Worker；无效输入在修改任何存储前即报错。
+- `ctx.clearDomainStorage()` 清理 Cookie 时 domain 大小写不敏感（`github.com` 与 `.github.com` 互不包含），不清除 IndexedDB 或 Service Worker；无效输入在修改任何存储前即报错。
 
 ### 4.3 典型命令示例
 
@@ -302,7 +304,7 @@ export default async (page, params, cwd, ctx) => {
 export default async (page, params, cwd, ctx) => {
   await page.goto("https://github.com/logout");
   await page.click("button[type=submit]");
-  await ctx.clearDomainStorage(["github.com", ".github.com"]);
+  await ctx.clearDomainStorage(["github.com"]);
   return { loggedOut: true };
 };
 ```

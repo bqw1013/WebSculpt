@@ -20,11 +20,11 @@
 |------|------|---------|
 | `await ctx.secrets.get(field)` | 读取当前 `domain` 已声明的 `username` / `password` / `totp` | 首次调用才解锁密码库；`optional` 缺失返回 `undefined`；`totp` 返回实时 6 位动态码。**严禁**打印、返回、写文件或拼进错误消息 |
 | `await ctx.waitUntil(check, options?)` | 轮询等待扫码或人工验证完成（默认 `timeoutMs: 120000`, `intervalMs: 1000`） | 立即首检；返回 `{ ok: true, value }` 或 `{ ok: false, reason: "timeout" \| "aborted" \| "page_closed" }`。`check` 抛出的异常原样传播，不要把检测异常吞成 `null` |
-| `await ctx.clearDomainStorage(domains)` | 清除指定域名的 Cookie、可定位 origin 的 `localStorage` 与当前页 `sessionStorage` | Cookie domain 精确匹配（`example.com` 与 `.example.com` 互不包含）；须在服务端注销之后调用 |
+| `await ctx.clearDomainStorage(domains, options?)` | 清除指定域名的 `localStorage` 与当前页 `sessionStorage`；可选通过 `{ cookies: ["name"] }` 或 `{ cookies: true }` 清理 Cookie | 默认不动 Cookie（避免误删 Cloudflare 等风控 Cookie）；仅在服务端注销后实测仍有认证 Cookie 残留时显式传 `cookies`（domain 精确匹配） |
 
 ## 3. 关键写法参考
 
-以下给出最容易写错的两类 `login` 骨架，其中 `checkAuthStatus` 为复用该平台 `auth-status` 逻辑的内部辅助函数（写在 `command.js` 内，不要跨命令 import `auth-status`）；SSO `login` 和 `logout` 流程较直接，按前两节契约组合即可。
+以下给出常见认证命令骨架，其中 `checkAuthStatus` 为复用该平台 `auth-status` 逻辑的内部辅助函数（写在 `command.js` 内，不要跨命令 import `auth-status`）；SSO `login` 流程较直接，按前两节契约组合即可。
 
 ### 账密登录（含可选 2FA）
 
@@ -79,6 +79,16 @@ if (!res.ok) {
   throw err;
 }
 return { loggedIn: true, account: res.value.account };
+```
+
+### 退出登录（`logout`）
+
+```js
+await page.goto("https://example.com/logout");
+await page.click("button[type=submit]");
+// 默认只清 localStorage / sessionStorage；若实测 auth-status 仍为 true，再按残留名传 { cookies: ["sid"] }
+await ctx.clearDomainStorage(["example.com"]);
+return { loggedOut: true };
 ```
 
 ## 4. 编写前检查与安装后测试

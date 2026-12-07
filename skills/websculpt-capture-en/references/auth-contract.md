@@ -20,11 +20,11 @@ When implementing the commands above, the runtime provides three dedicated utili
 |------|------|---------|
 | `await ctx.secrets.get(field)` | Read a declared `username`, `password`, or `totp` field for the current `domain` | Unlocks the vault only on first call; returns `undefined` for missing `optional` fields; `totp` returns a live 6-digit code. **Never** print, return, write to disk, or embed secrets in error messages |
 | `await ctx.waitUntil(check, options?)` | Poll until QR scan or manual verification completes (defaults: `timeoutMs: 120000`, `intervalMs: 1000`) | Runs an immediate first check; returns `{ ok: true, value }` or `{ ok: false, reason: "timeout" \| "aborted" \| "page_closed" }`. Exceptions thrown by `check` propagate unchanged—do not swallow detection errors as `null` |
-| `await ctx.clearDomainStorage(domains)` | Clear cookies, locatable-origin `localStorage`, and current-page `sessionStorage` for the given domains | Cookie domains match exactly (`example.com` and `.example.com` are independent targets); call after server-side logout |
+| `await ctx.clearDomainStorage(domains, options?)` | Clear locatable-origin `localStorage` and current-page `sessionStorage` for the given domains; optionally clear cookies via `{ cookies: ["name"] }` or `{ cookies: true }` | Leaves cookies untouched by default (to avoid wiping anti-bot cookies such as Cloudflare's); pass `cookies` explicitly only when testing shows auth cookies remain after server-side logout (exact domain match) |
 
 ## 3. Reference Patterns
 
-Below are the two most error-prone `login` patterns, where `checkAuthStatus` is an internal helper reusing the platform's `auth-status` logic (define it inside `command.js`; do not import `auth-status` across commands). SSO `login` and `logout` are straightforward and can be composed directly from the contracts above.
+Below are common authentication command patterns, where `checkAuthStatus` is an internal helper reusing the platform's `auth-status` logic (define it inside `command.js`; do not import `auth-status` across commands). SSO `login` is straightforward and can be composed directly from the contracts above.
 
 ### Account/Password Login (with Optional 2FA)
 
@@ -79,6 +79,16 @@ if (!res.ok) {
   throw err;
 }
 return { loggedIn: true, account: res.value.account };
+```
+
+### Logout (`logout`)
+
+```js
+await page.goto("https://example.com/logout");
+await page.click("button[type=submit]");
+// Clears localStorage / sessionStorage by default; pass { cookies: ["sid"] } only if auth-status still returns true
+await ctx.clearDomainStorage(["example.com"]);
+return { loggedOut: true };
 ```
 
 ## 4. Pre-Authoring Check and Post-Installation Testing

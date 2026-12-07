@@ -4,7 +4,7 @@ import type { SecretRedactor } from "../../../infra/secrets/redaction.js";
 import { createSecretsService, type SecretsService } from "../../../infra/secrets/service.js";
 import { type DomainReadResult, type SecretFieldValues, secretNotFound } from "../../../infra/secrets/types.js";
 import type { SecretField, SecretsDeclaration } from "../../../types/index.js";
-import { type CdpSessionFactory, createClearDomainStorage } from "./domain-storage.js";
+import { type CdpSessionFactory, type ClearDomainStorageFn, createClearDomainStorage } from "./domain-storage.js";
 import { createWaitUntil, type WaitUntilFn } from "./wait-until.js";
 
 /** Credential access granted to a single command execution. */
@@ -28,8 +28,8 @@ export interface CommandContext {
 	secrets?: SecretsContext;
 	/** Polls until the page reports the expected state or the wait terminates. */
 	waitUntil: WaitUntilFn;
-	/** Clears the given Cookie domains, localStorage for their origins, and the current page's sessionStorage. */
-	clearDomainStorage: (domains: string[]) => Promise<void>;
+	/** Clears localStorage for the given domain origins, the current page's sessionStorage, and optionally cookies. */
+	clearDomainStorage: ClearDomainStorageFn;
 }
 
 /** Inputs for {@link createCommandContext}. */

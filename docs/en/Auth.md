@@ -210,8 +210,10 @@ export default async (page, params, cwd, ctx) => {
   // Returns { ok: true, value } or { ok: false, reason: "timeout" | "aborted" | "page_closed" }
   const res = await ctx.waitUntil(check, { timeoutMs: 120000, intervalMs: 1000 });
 
-  // Clear cookies, localStorage, and sessionStorage for the given site domains
-  await ctx.clearDomainStorage(["github.com", ".github.com"]);
+  // Clears localStorage and current-page sessionStorage by default (leaves cookies untouched)
+  await ctx.clearDomainStorage(["github.com"]);
+  // If auth cookies remain after server-side logout, remove them by name (or pass cookies: true)
+  await ctx.clearDomainStorage(["github.com", ".github.com"], { cookies: ["user_session"] });
 };
 ```
 
@@ -219,12 +221,12 @@ export default async (page, params, cwd, ctx) => {
 | :--- | :--- | :--- |
 | `ctx.secrets.get(field)` | Account/password auto-login | Unlocks the vault only on first call; `password` / `totp` in output and exceptions are automatically redacted to `***` (`username` is preserved) |
 | `ctx.waitUntil(check, options?)` | Interactive waiting such as QR scan | Immediate first check without overlapping checks; watches timeout, cooperative cancellation, and manual close. The wait itself does not close the page; the executor closes `login` tabs on every exit path |
-| `ctx.clearDomainStorage(domains)` | `logout` local session cleanup | Exact Cookie domains; clears localStorage for locatable origins and sessionStorage for the current injected page only; does not affect other platforms or shared primary accounts |
+| `ctx.clearDomainStorage(domains, options?)` | `logout` local session cleanup | Clears `localStorage` and current-page `sessionStorage` by default; removes specific cookies on demand via `options.cookies` to avoid wiping anti-bot passes while leaving other platforms and shared primary accounts untouched |
 
 Additional boundaries:
 
 - `timeoutMs` and `intervalMs` in `ctx.waitUntil()` must be finite positive numbers; exceptions thrown by `check` propagate unchanged and are never converted into logged-out, timeout, or closed-page results.
-- Cookie domains in `ctx.clearDomainStorage()` are case-insensitive (`github.com` and `.github.com` are independent targets); IndexedDB and Service Workers are not cleared, and invalid input fails before any storage is modified.
+- When clearing cookies, `ctx.clearDomainStorage()` treats Cookie domains case-insensitively (`github.com` and `.github.com` are independent targets); IndexedDB and Service Workers are not cleared, and invalid input fails before any storage is modified.
 
 ### 4.3 Typical Command Examples
 
@@ -302,7 +304,7 @@ export default async (page, params, cwd, ctx) => {
 export default async (page, params, cwd, ctx) => {
   await page.goto("https://github.com/logout");
   await page.click("button[type=submit]");
-  await ctx.clearDomainStorage(["github.com", ".github.com"]);
+  await ctx.clearDomainStorage(["github.com"]);
   return { loggedOut: true };
 };
 ```
