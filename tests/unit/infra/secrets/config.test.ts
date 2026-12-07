@@ -1,9 +1,15 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandHomePath, readSecretsConfig } from "../../../../src/infra/secrets/config.js";
-import { SecretError } from "../../../../src/infra/secrets/types.js";
+import {
+	expandHomePath,
+	mergeSecretsConfig,
+	normalizeCommandLinePath,
+	readSecretsConfig,
+	validateSecretsConfig,
+} from "../../../../src/infra/secrets/config.js";
+import { type KeepassxcSecretsConfig, SecretError } from "../../../../src/infra/secrets/types.js";
 
 let tempDir: string;
 
@@ -27,7 +33,7 @@ async function writeRawConfig(raw: string): Promise<string> {
 	return configPath;
 }
 
-function validSecrets(): Record<string, unknown> {
+function validSecrets(): KeepassxcSecretsConfig {
 	return {
 		backend: "keepassxc",
 		unlock: "keyfile",
@@ -59,6 +65,124 @@ describe("expandHomePath", () => {
 		const absolute = join(tempDir, "db.kdbx");
 		expect(expandHomePath(absolute)).toBe(absolute);
 		expect(expandHomePath("relative/db.kdbx")).toBe("relative/db.kdbx");
+	});
+});
+
+describe("normalizeCommandLinePath", () => {
+	it("expands ~ and resolves ordinary relative paths against the working directory", () => {
+		expect(normalizeCommandLinePath("~/vault/db.kdbx")).toBe(join(homedir(), "vault", "db.kdbx"));
+		expect(normalizeCommandLinePath("relative/db.kdbx")).toBe(resolve("relative/db.kdbx"));
+	});
+
+	it("keeps absolute paths unchanged", () => {
+		const absolute = join(tempDir, "db.kdbx");
+		expect(normalizeCommandLinePath(absolute)).toBe(absolute);
+	});
+});
+
+describe("validateSecretsConfig", () => {
+	it("normalizes a ~ path in an existing configuration", () => {
+		const config = validateSecretsConfig({
+			...validSecrets(),
+			database: "~/vault/db.kdbx",
+			keyfile: "~/vault/db.keyx",
+		});
+
+		expect(config.database).toBe(join(homedir(), "vault", "db.kdbx"));
+		expect(config.keyfile).toBe(join(homedir(), "vault", "db.keyx"));
+	});
+
+	it("rejects a relative path in an existing configuration", () => {
+		expect(() => validateSecretsConfig({ ...validSecrets(), database: "relative/db.kdbx" })).toThrow(
+			'"database" must be an absolute path',
+		);
+	});
+});
+
+describe("mergeSecretsConfig", () => {
+	it("writes the fixed backend and unlock pair on the first configuration", () => {
+		const config = mergeSecretsConfig(null, {
+			database: join(tempDir, "db.kdbx"),
+			keyfile: join(tempDir, "db.keyx"),
+		});
+
+		expect(config).toEqual({
+			backend: "keepassxc",
+			unlock: "keyfile",
+			database: join(tempDir, "db.kdbx"),
+			keyfile: join(tempDir, "db.keyx"),
+		});
+	});
+
+	it("requires database and keyfile on the first configuration", () => {
+		expect(() => mergeSecretsConfig(null, { database: join(tempDir, "db.kdbx") })).toThrow(
+			'requires both "--database" and "--keyfile"',
+		);
+		expect(() => mergeSecretsConfig(null, { keyfile: join(tempDir, "db.keyx") })).toThrow(
+			'requires both "--database" and "--keyfile"',
+		);
+	});
+
+	it("merges only provided fields into an existing configuration", () => {
+		const existing = {
+			...validSecrets(),
+			group: "WebSculpt",
+			executable: join(tempDir, "keepassxc-cli"),
+		};
+
+		const config = mergeSecretsConfig(existing, { database: join(tempDir, "next.kdbx") });
+
+		expect(config).toEqual({
+			...existing,
+			database: join(tempDir, "next.kdbx"),
+		});
+	});
+
+	it("removes optional fields on explicit clear", () => {
+		const existing = {
+			...validSecrets(),
+			group: "WebSculpt",
+			executable: join(tempDir, "keepassxc-cli"),
+		};
+
+		expect(mergeSecretsConfig(existing, { clearGroup: true })).toEqual({
+			...validSecrets(),
+			executable: join(tempDir, "keepassxc-cli"),
+		});
+		expect(mergeSecretsConfig(existing, { clearExecutable: true })).toEqual({
+			...validSecrets(),
+			group: "WebSculpt",
+		});
+	});
+
+	it("normalizes command-line paths while leaving stored paths untouched", () => {
+		const existing = validSecrets();
+
+		const config = mergeSecretsConfig(existing, {
+			database: "~/vault/db.kdbx",
+			keyfile: "relative/db.keyx",
+			executable: "~/bin/keepassxc-cli",
+		});
+
+		expect(config).toEqual({
+			...existing,
+			database: join(homedir(), "vault", "db.kdbx"),
+			keyfile: resolve("relative/db.keyx"),
+			executable: join(homedir(), "bin", "keepassxc-cli"),
+		});
+	});
+
+	it.each([
+		["group", { group: "WebSculpt", clearGroup: true }],
+		["executable", { executable: "/tmp/keepassxc-cli", clearExecutable: true }],
+	])("rejects setting and clearing %s at once", (_field, update) => {
+		expect(() => mergeSecretsConfig(validSecrets(), update)).toThrow("cannot be used together");
+	});
+
+	it("rejects an invalid merged structure", () => {
+		expect(() => mergeSecretsConfig(validSecrets(), { database: "   " })).toThrow(
+			'"database" must be a non-empty string',
+		);
 	});
 });
 

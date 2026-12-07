@@ -1,3 +1,4 @@
+import type { KeepassxcSecretsConfig } from "../../infra/secrets/types.js";
 import type { CommandParameter, SecretField, SecretsDeclaration, ValidationDetail } from "../../types/index.js";
 import type { CommandLibrarySnapshot } from "../meta/capture/lib/capture-io.js";
 import type { ArtifactState } from "../meta/capture/lib/capture-state.js";
@@ -56,6 +57,27 @@ export interface SecretCheckFailure {
 		field?: SecretField;
 	};
 	results?: SecretCheckEntry[];
+}
+
+/** Result shape for `secret config`; `config` is present only when configured. */
+export type SecretConfigShowResult =
+	| { success: true; configured: false }
+	| { success: true; configured: true; config: KeepassxcSecretsConfig };
+
+/** Result shape for a successful `secret config set`; never includes credential values. */
+export interface SecretConfigSetResult {
+	success: true;
+	config: KeepassxcSecretsConfig;
+	/** True when the configuration passed a probe before writing; false when verification was skipped. */
+	verified: boolean;
+	/** Absolute path filled in by automatic detection, when one was found. */
+	detectedExecutable?: string;
+}
+
+/** Result shape for a successful `secret config clear`; `cleared` reports whether anything changed. */
+export interface SecretConfigClearResult {
+	success: true;
+	cleared: boolean;
 }
 
 /** Result shape for a successful command creation. */
@@ -438,4 +460,7 @@ export type MetaCommandResult =
 	| SecretListResult
 	| SecretCheckSuccess
 	| SecretCheckFailure
+	| SecretConfigShowResult
+	| SecretConfigSetResult
+	| SecretConfigClearResult
 	| MetaCommandError;

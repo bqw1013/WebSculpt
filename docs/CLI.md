@@ -113,7 +113,7 @@ websculpt --format json <meta-command>    # 或 -f json
 websculpt config init
 ```
 
-> **凭据配置：** `config.json` 的 `secrets` 字段用于定位 KeePassXC 密码库，供声明凭据依赖的浏览器命令及 `websculpt secret` 命令使用；未配置时这些命令返回 `SECRETS_UNAVAILABLE`。
+> **凭据配置：** 使用 `websculpt secret config set` 写入 `config.json` 的 `secrets` 字段以定位 KeePassXC 密码库，供声明凭据依赖的浏览器命令及 `websculpt secret` 命令使用；未配置时这些命令返回 `SECRETS_UNAVAILABLE`。
 
 ---
 
@@ -705,7 +705,72 @@ websculpt scope remove <identifier>
 
 ### 4.8 `secret`
 
-管理 KeePassXC 凭据的自检与清单查询。凭据本身在 KeePassXC 客户端中录入，`secret` 只读、不写密码库。完整契约见 [`Auth.md`](./Auth.md#_6-凭据命令与错误码参考)。
+管理 KeePassXC 连接配置，并提供凭据自检与清单查询。凭据本身在 KeePassXC 客户端中录入，`secret` 不写密码库。完整契约见 [`Auth.md`](./Auth.md#_6-凭据命令与错误码参考)。
+
+#### `secret config`
+
+查看当前 KeePassXC 连接配置，不输出任何凭据值。
+
+```bash
+websculpt secret config
+websculpt -f json secret config
+```
+
+**输出**
+
+- human：逐行输出 `backend`、`unlock`、`database`、`keyfile`，以及可选的 `group`、`executable`；未配置时输出 `secrets: not configured` 和配置引导
+- JSON：`{ "success": true, "configured": true, "config": { ... } }`；未配置时为 `{ "success": true, "configured": false }`
+
+---
+
+#### `secret config set`
+
+首次写入或增量更新 `~/.websculpt/config.json` 中的 `secrets` 配置。写入始终使用绝对路径。
+
+```bash
+# 首次配置
+websculpt secret config set --database ~/vault/websculpt.kdbx --keyfile ~/vault/websculpt.keyx
+
+# 后续调整（假设已有配置）
+websculpt secret config set --group WebSculpt
+websculpt secret config set --clear-group
+websculpt secret config set --clear-executable --no-verify   # 清除后回退 PATH；PATH 中无 CLI 时跳过验证
+
+# 先保存、稍后验证
+websculpt secret config set --database ~/vault/websculpt.kdbx --keyfile ~/vault/websculpt.keyx --no-verify
+```
+
+| 参数 | 说明 |
+|------|------|
+| `--database <path>` | `.kdbx` 路径；首次配置必填 |
+| `--keyfile <path>` | `.keyx` 路径；首次配置必填 |
+| `--group <name>` | 可选分组名；与 `--clear-group` 互斥 |
+| `--executable <path>` | `keepassxc-cli` 路径；与 `--clear-executable` 互斥 |
+| `--clear-group` | 移除已保存的 `group` |
+| `--clear-executable` | 移除已保存的 `executable`，并跳过本次自动探测 |
+| `--no-verify` | 跳过落盘前的文件检查与 KeePassXC 解锁验证 |
+
+**关键行为**
+
+- 首次配置补齐 `backend: "keepassxc"`、`unlock: "keyfile"`，文件缺失时初始化 `"version": "1"`；已有配置时只合并本次传入的字段（自动探测到的 `executable` 除外）。
+- `--database`、`--keyfile`、`--executable` 支持 `~` 与相对路径，写入前转换为绝对路径；保留 `secrets` 以外的其他配置字段。
+- 未指定 `--executable` 且配置中也没有时，先探测 `PATH`，再按平台检查常见安装位置：Windows 为 Program Files、Program Files (x86)、`%LOCALAPPDATA%\Programs` 下的 KeePassXC 目录；macOS 为 `/Applications/KeePassXC.app/Contents/MacOS`、`/opt/homebrew/bin`、`/usr/local/bin`；Linux 为 `/usr/bin`、`/usr/local/bin`、`/snap/bin`。成功时结果包含 `detectedExecutable`。
+- 默认会检查文件可读性，并执行 KeePassXC 解锁验证（仅用 keyfile 解锁；配置了分组时验证该分组存在）；失败时返回 `SECRETS_UNAVAILABLE`，且不修改原文件。
+- `--clear-executable` 移除后配置回退到 `PATH`；若 `PATH` 中找不到 `keepassxc-cli`，默认解锁验证会失败且不写入，可配合 `--no-verify`。
+- `--no-verify` 仅校验参数、合并后结构和路径格式后写入，结果标记 `verified: false`；自动探测仍会执行。
+- 参数互斥、损坏的配置或写入失败都会拒绝执行，不留下部分写入的配置。
+
+---
+
+#### `secret config clear`
+
+幂等移除 `secrets` 字段并保留其他配置；原本未配置时也返回成功。只要求原文件是合法 JSON 对象，结构非法的 `secrets` 也可直接清除；损坏的 JSON 返回 `SECRETS_UNAVAILABLE` 且不改文件。
+
+```bash
+websculpt secret config clear
+```
+
+---
 
 #### `secret list`
 
@@ -746,7 +811,7 @@ websculpt secret check github
 **关键行为**
 
 - 缺少某个 domain 的记录或必填字段时，继续核对其他 domain，最终返回 `SECRET_NOT_FOUND`；`results` 保留逐 domain 状态，缺失时带 `missing` 字段列表。
-- 密码库不可用（未配置、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败）时停止检查并返回 `SECRETS_UNAVAILABLE`。
+- 密码库不可用（未配置、`secrets` 配置非法、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败）时停止检查并返回 `SECRETS_UNAVAILABLE`。
 - 生效命令包含非法的 `secrets` 声明（非法字段、重复声明或错误结构）时返回 `VALIDATION_ERROR`，并指出对应命令；指定 `domain` 时只校验该 domain 的声明。
 - 仅在全部检查通过时返回 `success: true`；`optional` 字段缺失不导致失败。
 

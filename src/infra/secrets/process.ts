@@ -1,21 +1,31 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import type { Readable } from "node:stream";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
+const CLI_NAME = "keepassxc-cli";
 
 /** Why a KeePassXC child process run failed to produce a normal completion. */
-export type ProcessFailureReason = "aborted" | "file_missing" | "output_limit" | "spawn_error" | "timeout";
+export type ProcessFailureReason =
+	| "aborted"
+	| "executable_missing"
+	| "file_missing"
+	| "output_limit"
+	| "spawn_error"
+	| "timeout";
 
 /** Error raised when a KeePassXC child process cannot run to completion. */
 export class KeePassxcProcessError extends Error {
 	readonly reason: ProcessFailureReason;
+	/** Configured executable path reported for `executable_missing`; absent for a PATH lookup. */
+	readonly executable?: string;
 
-	constructor(reason: ProcessFailureReason, message: string) {
+	constructor(reason: ProcessFailureReason, message: string, executable?: string) {
 		super(message);
 		this.name = "KeePassxcProcessError";
 		this.reason = reason;
+		this.executable = executable;
 	}
 }
 
@@ -33,6 +43,8 @@ export interface RunKeepassxcOptions {
 	timeoutMs?: number;
 	maxOutputBytes?: number;
 	signal?: AbortSignal;
+	/** Child environment override, used by tests to isolate PATH lookup. */
+	env?: NodeJS.ProcessEnv;
 }
 
 /** Completed child process output. A non-zero exit is returned, not thrown. */
@@ -43,15 +55,25 @@ export interface KeepassxcProcessResult {
 }
 
 /**
- * Verifies that a configured path exists and is readable before spawning.
+ * Verifies that a configured path is a readable regular file before spawning.
  * Throws a `file_missing` error instead of relying on CLI error text.
  */
 export function assertReadableFile(path: string, label: string): void {
 	try {
+		if (!statSync(path).isFile()) {
+			throw new Error("not a regular file");
+		}
 		accessSync(path, constants.R_OK);
 	} catch {
 		throw new KeePassxcProcessError("file_missing", `Unable to read ${label} at ${path}.`);
 	}
+}
+
+function missingExecutableError(executable: string | undefined): KeePassxcProcessError {
+	if (executable === undefined) {
+		return new KeePassxcProcessError("executable_missing", `KeePassXC CLI "${CLI_NAME}" was not found on PATH.`);
+	}
+	return new KeePassxcProcessError("executable_missing", `KeePassXC CLI not found at ${executable}.`, executable);
 }
 
 /**
@@ -63,14 +85,19 @@ export function assertReadableFile(path: string, label: string): void {
 export async function runKeepassxc(options: RunKeepassxcOptions): Promise<KeepassxcProcessResult> {
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-	const executable = options.executable ?? "keepassxc-cli";
+	const executable = options.executable ?? CLI_NAME;
 
 	if (options.signal?.aborted) {
 		throw new KeePassxcProcessError("aborted", "KeePassXC execution was cancelled.");
 	}
 
 	if (options.executable) {
-		assertReadableFile(options.executable, "the KeePassXC CLI");
+		try {
+			assertReadableFile(options.executable, "the KeePassXC CLI");
+		} catch {
+			// An unusable configured executable is a missing CLI, not a vault-file problem.
+			throw missingExecutableError(options.executable);
+		}
 	}
 
 	return await new Promise<KeepassxcProcessResult>((resolve, reject) => {
@@ -80,6 +107,7 @@ export async function runKeepassxc(options: RunKeepassxcOptions): Promise<Keepas
 				shell: false,
 				stdio: ["ignore", "pipe", "pipe"],
 				windowsHide: true,
+				...(options.env === undefined ? {} : { env: options.env }),
 			});
 		} catch {
 			reject(new KeePassxcProcessError("spawn_error", `Unable to start KeePassXC CLI "${executable}".`));
@@ -134,11 +162,13 @@ export async function runKeepassxc(options: RunKeepassxcOptions): Promise<Keepas
 		});
 
 		child.on("error", (error: NodeJS.ErrnoException) => {
-			const message =
-				error.code === "ENOENT"
-					? `KeePassXC CLI "${executable}" was not found. Install KeePassXC, ensure it is on PATH, or set secrets.executable.`
-					: `Unable to start KeePassXC CLI "${executable}".`;
-			finish(() => reject(new KeePassxcProcessError("spawn_error", message)));
+			if (error.code === "ENOENT") {
+				finish(() => reject(missingExecutableError(options.executable)));
+				return;
+			}
+			finish(() =>
+				reject(new KeePassxcProcessError("spawn_error", `Unable to start KeePassXC CLI "${executable}".`)),
+			);
 		});
 
 		child.on("close", (exitCode: number | null) => {

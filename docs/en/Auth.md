@@ -107,7 +107,7 @@ WebSculpt does not open a fresh blank browser each time; it connects directly to
 
 If you only use login-free, SSO, or QR code platforms, preparing the browser is enough; if account/password auto-login is involved, use the local offline password manager [KeePassXC](https://keepassxc.org/) to hold accounts:
 
-1. **Install and create a vault**: install KeePassXC (make sure `keepassxc-cli` is available in the terminal `PATH`), and create a new `.kdbx` vault dedicated to automation. The desktop app is only needed to create and maintain entries; it does not need to stay open for daily logins.
+1. **Install and create a vault**: install KeePassXC. If `keepassxc-cli` is not on `PATH`, the configuration step detects common install locations automatically, or you can set `--executable`. Create a new `.kdbx` vault dedicated to automation. The desktop app is only needed to create and maintain entries; it does not need to stay open for daily logins.
 2. **Unlock with a keyfile only**: when setting up unlock credentials, leave the master password empty (existing vaults protected by a master password are not supported yet), check the keyfile option and generate a `.keyx`, and store it separately from and back up the `.kdbx`:
 
    ![KeePassXC keyfile unlock settings](../assets/keepass-keyfile-en.svg)
@@ -116,22 +116,26 @@ If you only use login-free, SSO, or QR code platforms, preparing the browser is 
 
    ![KeePassXC dedicated vault structure](../assets/keepass-vault-en.svg)
 
-### 3.3 Write Configuration and Verify
+### 3.3 Configure and Verify the KeePassXC Connection
 
-Add a `secrets` field to `~/.websculpt/config.json`, keeping the existing `version` field (`group` is an optional group name; when omitted, the root directory is searched):
+Use `websculpt secret config set` to write the `secrets` field in `~/.websculpt/config.json` instead of editing JSON by hand:
 
-```json
-{
-  "version": "1",
-  "secrets": {
-    "backend": "keepassxc",
-    "database": "/path/to/websculpt.kdbx",
-    "unlock": "keyfile",
-    "keyfile": "/path/to/websculpt.keyx",
-    "group": "WebSculpt"
-  }
-}
+```bash
+websculpt secret config set \
+  --database /path/to/websculpt.kdbx \
+  --keyfile /path/to/websculpt.keyx
 ```
+
+The first configuration must provide both `--database` and `--keyfile`; add `--group <name>` when records are not in the root directory, or `--executable <path>` when `keepassxc-cli` is not on `PATH`.
+
+By default the command confirms the files are readable and the vault unlocks with the keyfile only (and that the configured group exists when one is set) before writing; a failed check leaves the existing configuration untouched. When the vault files are not ready yet, add `--no-verify` to save the configuration first and verify it later with `websculpt secret check`. To inspect or clear:
+
+```bash
+websculpt secret config          # Read-only view; never prints credential values
+websculpt secret config clear    # Remove the secrets field, preserving other settings
+```
+
+For all parameters and behaviors, see [`CLI.md`](./CLI.md#_4-8-secret).
 
 After configuration, run the self-check command to confirm the vault unlocks and account records are complete:
 
@@ -148,8 +152,8 @@ backend: keepassxc (ready)
 
 Configuration notes:
 
-- `database` and `keyfile` must be absolute paths or start with `~`; relative paths are rejected.
-- `executable` is optional and must be the absolute path to `keepassxc-cli`; when omitted, it is resolved from `PATH`.
+- Paths written by the CLI are always absolute; when editing the file by hand, `database` and `keyfile` must be absolute paths or start with `~`, and relative paths are rejected.
+- `executable` is optional; when omitted it is resolved from `PATH`, and a missing CLI triggers platform install-location detection with an actionable configuration suggestion.
 - Changes to `secrets` take effect on the next credential read without restarting the daemon.
 
 ---
@@ -363,10 +367,13 @@ For script integration and troubleshooting, the following summarizes the structu
 
 ### 6.1 `websculpt secret` Commands
 
-Adding, editing, and deleting credentials is done in the KeePassXC client; the CLI provides the following two read-only commands. They output text by default; prefix the subcommand with `-f json` to output JSON:
+Adding, editing, and deleting credentials is done in the KeePassXC client; the CLI provides configuration management and read-only reconciliation commands. They output text by default; prefix the subcommand with `-f json` to output JSON:
 
-| Command | Purpose | Check scope |
+| Command | Purpose | Check scope / notes |
 | :--- | :--- | :--- |
+| `websculpt secret config` | Show the current KeePassXC connection configuration | Returns `configured: false` when unconfigured; never prints credential values |
+| `websculpt secret config set` | Write the initial `secrets` configuration or merge an update | Parameters, mutually exclusive options, and verification behavior are documented in [`CLI.md`](./CLI.md#_4-8-secret) |
+| `websculpt secret config clear` | Idempotently remove the `secrets` configuration | Preserves other fields; a structurally invalid `secrets` section in valid JSON can be removed directly |
 | `websculpt secret check [domain]` | Check whether the vault unlocks and whether platform account records are complete | When `domain` is omitted, check against the `secrets.required` of effective commands in the complete registry (not filtered by the active project scope); when `domain` is given, check the unique entry with the same title (also validating required fields when a command declares them) |
 | `websculpt secret list` | List the platforms and fields entered in the vault | Outputs only `domain` and field names |
 
@@ -394,8 +401,23 @@ Adding, editing, and deleting credentials is done in the KeePassXC client; the C
   "success": false,
   "error": {
     "code": "SECRETS_UNAVAILABLE",
-    "message": "KeePassXC CLI \"keepassxc-cli\" was not found. Install KeePassXC, ensure it is on PATH, or set secrets.executable."
+    "message": "KeePassXC CLI \"keepassxc-cli\" was not found on PATH. Install KeePassXC or run \"websculpt secret config set --executable <path>\"."
   }
+}
+```
+
+```json [secret config set]
+{
+  "success": true,
+  "config": {
+    "backend": "keepassxc",
+    "unlock": "keyfile",
+    "database": "/path/to/websculpt.kdbx",
+    "keyfile": "/path/to/websculpt.keyx",
+    "executable": "/usr/bin/keepassxc-cli"
+  },
+  "verified": true,
+  "detectedExecutable": "/usr/bin/keepassxc-cli"
 }
 ```
 
@@ -412,6 +434,8 @@ Adding, editing, and deleting credentials is done in the KeePassXC client; the C
 
 :::
 
+When reading credentials (`secret list` / `secret check`), the `SECRETS_UNAVAILABLE` message distinguishes five diagnostics: not configured, invalid configuration, CLI not found, unreadable database/keyfile, and unlock failure, each with a matching repair direction. These errors carry only `code` and `message` and never pass through KeePassXC's raw output. `secret config set` argument and write errors use the same code, with the message describing the problem directly.
+
 ### 6.2 Unified Error Codes
 
 The following errors relate to authentication, environment, or CLI↔daemon connection state; handle them per the suggested action and retry (business commands blocked by the site or by a CAPTCHA still return `BLOCKED`):
@@ -422,7 +446,7 @@ The following errors relate to authentication, environment, or CLI↔daemon conn
 | `MANUAL_LOGIN_REQUIRED` | `<domain>/login` | QR code, SMS, slider, Magic Link, or `--wait` did not complete (`reason` is `timeout`, `aborted`, or `page_closed`) | Show `loginUrl`, or run `websculpt <domain> login --wait` to wait for the scan |
 | `COMMAND_CANCELLED` | daemon (protocol-level `cancel`) | The caller cooperatively cancels a run other than `login --wait` via `cancel`; the CLI itself sends a cancel only for `login --wait` | Retry as needed; a cancelled `login --wait` returns `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"` |
 | `CLIENT_DISCONNECTED` | daemon | The caller's connection closed and the command was forcibly terminated | Reconnect and retry; the daemon releases the session and same-domain lock after bounded cleanup |
-| `SECRETS_UNAVAILABLE` | Commands that need credentials | `secrets` not configured, `keepassxc-cli` missing, or `.kdbx` / `.keyx` unreadable or unable to unlock | Run `websculpt secret check` and fix the environment per the prompts |
+| `SECRETS_UNAVAILABLE` | Commands that need credentials | `secrets` not configured or invalid, `keepassxc-cli` missing, or `.kdbx` / `.keyx` unreadable or unable to unlock | Fix the configuration with `websculpt secret config set` per the message, or re-check the environment with `websculpt secret check` |
 | `SECRET_NOT_FOUND` | Commands that need credentials | The vault unlocks normally, but the corresponding `domain` record is missing, a field is missing, or a duplicate title conflicts | Add the record or remove duplicates in KeePassXC |
 
 Extended command failure output example (`reason` is present only when a manual wait did not complete):

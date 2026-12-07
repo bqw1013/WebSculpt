@@ -1,6 +1,15 @@
 import { SECRET_GROUP_ORDER } from "../../../infra/secrets/declaration.js";
+import type { KeepassxcSecretsConfig } from "../../../infra/secrets/types.js";
 import type { SecretsDeclaration } from "../../../types/index.js";
-import type { MetaCommandResult, SecretCheckFailure, SecretCheckSuccess, SecretListResult } from "../types.js";
+import type {
+	MetaCommandResult,
+	SecretCheckFailure,
+	SecretCheckSuccess,
+	SecretConfigClearResult,
+	SecretConfigSetResult,
+	SecretConfigShowResult,
+	SecretListResult,
+} from "../types.js";
 
 /**
  * Formats a secrets declaration as indented `required` and `optional` lines.
@@ -62,4 +71,59 @@ export function renderSecretCheckFailure(result: SecretCheckFailure): void {
 			console.log(`  ${entry.domain}: ok`);
 		}
 	}
+}
+
+/** Formats the persisted configuration fields shared by show and set output. */
+function formatSecretsConfigLines(config: KeepassxcSecretsConfig): string[] {
+	return [
+		`backend: ${config.backend}`,
+		`unlock: ${config.unlock}`,
+		`database: ${config.database}`,
+		`keyfile: ${config.keyfile}`,
+		...(config.group === undefined ? [] : [`group: ${config.group}`]),
+		...(config.executable === undefined ? [] : [`executable: ${config.executable}`]),
+	];
+}
+
+/** Matches a successful `secret config` result. */
+export function isSecretConfigShowResult(r: MetaCommandResult): r is SecretConfigShowResult {
+	return r.success && "configured" in r;
+}
+
+/** Prints the saved configuration or an actionable not-configured message. */
+export function renderSecretConfigShow(result: SecretConfigShowResult): void {
+	if (!result.configured) {
+		console.log("secrets: not configured");
+		console.log('Run "websculpt secret config set --database <path> --keyfile <path>" to configure it.');
+		return;
+	}
+	for (const line of formatSecretsConfigLines(result.config)) {
+		console.log(line);
+	}
+}
+
+/** Matches a successful `secret config set` result. */
+export function isSecretConfigSetResult(r: MetaCommandResult): r is SecretConfigSetResult {
+	return r.success && "verified" in r && "config" in r;
+}
+
+/** Prints the write confirmation, any detected executable, and the saved configuration. */
+export function renderSecretConfigSet(result: SecretConfigSetResult): void {
+	console.log(`secrets: saved (${result.verified ? "verified" : "verification skipped"})`);
+	if (result.detectedExecutable !== undefined) {
+		console.log(`detected executable: ${result.detectedExecutable}`);
+	}
+	for (const line of formatSecretsConfigLines(result.config)) {
+		console.log(line);
+	}
+}
+
+/** Matches a successful `secret config clear` result. */
+export function isSecretConfigClearResult(r: MetaCommandResult): r is SecretConfigClearResult {
+	return r.success && "cleared" in r;
+}
+
+/** Prints whether a configuration was removed or was already absent. */
+export function renderSecretConfigClear(result: SecretConfigClearResult): void {
+	console.log(`secrets: ${result.cleared ? "cleared" : "nothing to clear"}`);
 }

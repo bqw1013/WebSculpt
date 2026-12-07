@@ -113,7 +113,7 @@ Initialize the `~/.websculpt` directory structure, including configuration, comm
 websculpt config init
 ```
 
-> **Credential config:** The `secrets` field in `config.json` locates the KeePassXC database for browser commands that read credentials and for `websculpt secret` commands; when it is missing, those commands fail with `SECRETS_UNAVAILABLE`.
+> **Credential config:** Use `websculpt secret config set` to write the `secrets` field in `config.json` that locates the KeePassXC database for browser commands that read credentials and for `websculpt secret` commands; when it is missing, those commands fail with `SECRETS_UNAVAILABLE`.
 
 ---
 
@@ -703,7 +703,72 @@ websculpt scope remove <identifier>
 
 ### 4.8 `secret`
 
-Manage KeePassXC credential self-checks and inventory queries. Credentials themselves are entered in the KeePassXC client; `secret` is read-only and does not write to the vault. For the full contract, see [`Auth.md`](./Auth.md#_6-credential-command-and-error-code-reference).
+Manage the KeePassXC connection configuration, credential self-checks, and inventory queries. Credentials themselves are entered in the KeePassXC client; `secret` does not write to the vault. For the full contract, see [`Auth.md`](./Auth.md#_6-credential-command-and-error-code-reference).
+
+#### `secret config`
+
+Show the current KeePassXC connection configuration without printing credential values.
+
+```bash
+websculpt secret config
+websculpt -f json secret config
+```
+
+**Output**
+
+- human: one line each for `backend`, `unlock`, `database`, `keyfile`, and optional `group` and `executable`; when unconfigured, prints `secrets: not configured` with setup guidance
+- JSON: `{ "success": true, "configured": true, "config": { ... } }`, or `{ "success": true, "configured": false }` when unconfigured
+
+---
+
+#### `secret config set`
+
+Write or incrementally update the `secrets` configuration in `~/.websculpt/config.json`. Stored paths are always absolute.
+
+```bash
+# First configuration
+websculpt secret config set --database ~/vault/websculpt.kdbx --keyfile ~/vault/websculpt.keyx
+
+# Later adjustments (an existing configuration is required)
+websculpt secret config set --group WebSculpt
+websculpt secret config set --clear-group
+websculpt secret config set --clear-executable --no-verify   # falls back to PATH; skips verification when no CLI is on PATH
+
+# Save now, verify later
+websculpt secret config set --database ~/vault/websculpt.kdbx --keyfile ~/vault/websculpt.keyx --no-verify
+```
+
+| Parameter | Description |
+|------|------|
+| `--database <path>` | `.kdbx` path; required for the first configuration |
+| `--keyfile <path>` | `.keyx` path; required for the first configuration |
+| `--group <name>` | Optional group name; mutually exclusive with `--clear-group` |
+| `--executable <path>` | `keepassxc-cli` path; mutually exclusive with `--clear-executable` |
+| `--clear-group` | Remove the saved `group` |
+| `--clear-executable` | Remove the saved `executable` and skip automatic detection for this call |
+| `--no-verify` | Skip the pre-write file check and KeePassXC probe |
+
+**Key behaviors**
+
+- The first configuration adds `backend: "keepassxc"` and `unlock: "keyfile"` and initializes `"version": "1"` when the file is missing; later calls merge only the provided fields (except an automatically detected `executable`).
+- `--database`, `--keyfile`, and `--executable` accept `~` and relative paths, which are converted to absolute paths before writing; other configuration fields are preserved.
+- When no `--executable` is given and none is configured, detection checks `PATH` first and then platform install locations: the KeePassXC directories under Program Files, Program Files (x86), and `%LOCALAPPDATA%\Programs` on Windows; `/Applications/KeePassXC.app/Contents/MacOS`, `/opt/homebrew/bin`, and `/usr/local/bin` on macOS; `/usr/bin`, `/usr/local/bin`, and `/snap/bin` on Linux. A successful result includes `detectedExecutable`.
+- By default the command checks file readability and runs a KeePassXC probe (keyfile-only unlock; validates the group when one is configured); a failure returns `SECRETS_UNAVAILABLE` and leaves the original file untouched.
+- After `--clear-executable`, the configuration falls back to `PATH`; if `keepassxc-cli` is not on `PATH`, the default probe fails without writing, so combine it with `--no-verify`.
+- `--no-verify` validates only parameters, merged structure, and paths before writing and marks the result with `verified: false`; automatic detection still runs.
+- Mutually exclusive parameters, a corrupted configuration, or a write failure all abort without leaving a partial configuration.
+
+---
+
+#### `secret config clear`
+
+Idempotently remove the `secrets` field while preserving other settings; an already unconfigured file also succeeds. Only a valid JSON object is required, so a structurally invalid `secrets` section can be removed directly; corrupted JSON returns `SECRETS_UNAVAILABLE` without touching the file.
+
+```bash
+websculpt secret config clear
+```
+
+---
 
 #### `secret list`
 
@@ -744,7 +809,7 @@ websculpt secret check github
 **Key behaviors**
 
 - When a domain's record or required fields are missing, continue checking other domains and finally return `SECRET_NOT_FOUND`; `results` keeps per-domain status and includes the `missing` field list when applicable.
-- When the vault is unavailable (not configured, `keepassxc-cli` missing, or `.kdbx` / `.keyx` unreadable or unable to unlock), stop checking and return `SECRETS_UNAVAILABLE`.
+- When the vault is unavailable (not configured, invalid `secrets` configuration, `keepassxc-cli` missing, or `.kdbx` / `.keyx` unreadable or unable to unlock), stop checking and return `SECRETS_UNAVAILABLE`.
 - When an effective command contains an invalid `secrets` declaration (illegal field, duplicate declaration, or wrong structure), return `VALIDATION_ERROR` and point at the corresponding command; when `domain` is given, only that domain's declarations are validated.
 - Returns `success: true` only when all checks pass; a missing `optional` field does not cause failure.
 

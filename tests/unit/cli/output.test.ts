@@ -438,6 +438,30 @@ describe("renderOutput", () => {
 		expect(process.exitCode).toBe(1);
 		logSpy.mockRestore();
 	});
+
+	it("renders a detected executable and saved secret configuration", () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(
+			{
+				success: true,
+				config: {
+					backend: "keepassxc",
+					unlock: "keyfile",
+					database: "/vault/db.kdbx",
+					keyfile: "/vault/db.keyx",
+				},
+				verified: true,
+				detectedExecutable: "/detected/keepassxc-cli",
+			},
+			"human",
+		);
+
+		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: saved (verified)");
+		expect(logSpy).toHaveBeenNthCalledWith(2, "detected executable: /detected/keepassxc-cli");
+		expect(logSpy).toHaveBeenNthCalledWith(3, "backend: keepassxc");
+		logSpy.mockRestore();
+	});
 });
 
 function createCaptureNewResult(): CaptureNewResult {

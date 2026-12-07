@@ -182,9 +182,10 @@ describe("createSecretsService", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("throws SECRETS_UNAVAILABLE when the config file does not exist", async () => {
+	it("throws SECRETS_UNAVAILABLE with a configuration hint when the config file does not exist", async () => {
 		await expect(createSecretsService({ configPath: join(tempDir, "absent.json") })).rejects.toMatchObject({
 			code: "SECRETS_UNAVAILABLE",
+			message: expect.stringContaining("websculpt secret config set"),
 		});
 	});
 
@@ -194,6 +195,7 @@ describe("createSecretsService", () => {
 
 		await expect(createSecretsService({ configPath })).rejects.toMatchObject({
 			code: "SECRETS_UNAVAILABLE",
+			message: expect.stringContaining("websculpt secret config set"),
 		});
 	});
 

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { KeePassxcProcessError, runKeepassxc } from "../../../../src/infra/secrets/process.js";
+import { assertReadableFile, KeePassxcProcessError, runKeepassxc } from "../../../../src/infra/secrets/process.js";
 
 let tempDir: string;
 let echoArgsScript: string;
@@ -34,6 +34,22 @@ afterAll(() => {
 	rmSync(tempDir, { recursive: true, force: true });
 });
 
+describe("assertReadableFile", () => {
+	it("rejects a directory as file_missing", () => {
+		const error = (() => {
+			try {
+				assertReadableFile(tempDir, "the KeePassXC database");
+			} catch (reason: unknown) {
+				return reason;
+			}
+			throw new Error("expected assertReadableFile to throw");
+		})();
+
+		expect(error).toBeInstanceOf(KeePassxcProcessError);
+		expect((error as KeePassxcProcessError).reason).toBe("file_missing");
+	});
+});
+
 describe("runKeepassxc", () => {
 	it("passes arguments verbatim without shell interpretation", async () => {
 		const args = ["a b", "semi;colon", "$HOME", "quote\"and'quote", "&& echo injected"];
@@ -52,13 +68,24 @@ describe("runKeepassxc", () => {
 		expect(result).toEqual({ stdout: "partial", stderr: "boom", exitCode: 3 });
 	});
 
-	it("rejects a configured executable that does not exist as file_missing", async () => {
+	it("rejects a configured executable that does not exist as executable_missing", async () => {
 		const missing = join(tempDir, "missing-keepassxc-cli");
 
 		const error = await runKeepassxc({ executable: missing, args: [] }).catch((reason: unknown) => reason);
 
 		expect(error).toBeInstanceOf(KeePassxcProcessError);
-		expect((error as KeePassxcProcessError).reason).toBe("file_missing");
+		expect((error as KeePassxcProcessError).reason).toBe("executable_missing");
+		expect((error as KeePassxcProcessError).executable).toBe(missing);
+	});
+
+	it("rejects a PATH lookup miss as executable_missing without an executable path", async () => {
+		const error = await runKeepassxc({ args: [], env: { ...process.env, PATH: "" } }).catch(
+			(reason: unknown) => reason,
+		);
+
+		expect(error).toBeInstanceOf(KeePassxcProcessError);
+		expect((error as KeePassxcProcessError).reason).toBe("executable_missing");
+		expect((error as KeePassxcProcessError).executable).toBeUndefined();
 	});
 
 	it("kills the child and rejects with timeout when the deadline passes", async () => {

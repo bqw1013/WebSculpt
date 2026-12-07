@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createIsolatedHome, parseJsonOutput, removeTempDir, runSourceCli, websculptPath } from "./helpers/cli";
@@ -14,6 +14,18 @@ interface SecretJsonResult {
 	backend?: string;
 	entries?: Array<{ domain: string; fields: string[] }>;
 	results?: Array<{ domain: string; status: string; code?: string; missing?: string[] }>;
+	configured?: boolean;
+	config?: {
+		backend: string;
+		unlock: string;
+		database: string;
+		keyfile: string;
+		group?: string;
+		executable?: string;
+	};
+	verified?: boolean;
+	detectedExecutable?: string;
+	cleared?: boolean;
 	error?: {
 		code: string;
 		message: string;
@@ -336,5 +348,193 @@ describe("secret check", () => {
 		expect(result.exitCode).toBe(1);
 		expect(payload.error?.code).toBe("SECRETS_UNAVAILABLE");
 		expect(payload.results).toBeUndefined();
+	});
+});
+
+describe("secret config", () => {
+	realVault(
+		"configures, inspects, and clears a vault end to end",
+		// Six CLI launches plus vault setup exceed the default timeout under full-suite load.
+		{ timeout: 60_000 },
+		async () => {
+			const homeDir = await createHome();
+			await createVault(homeDir, [{ domain: "github" }]);
+			const database = join(homeDir, "vault.kdbx");
+			const keyfile = join(homeDir, "vault.keyx");
+
+			const set = await runSourceCli(
+				["-f", "json", "secret", "config", "set", "--database", database, "--keyfile", keyfile],
+				homeDir,
+			);
+			const setPayload = parseJsonOutput<SecretJsonResult>(set.stdout);
+			expect(set.exitCode).toBe(0);
+			expect(setPayload).toMatchObject({
+				success: true,
+				verified: true,
+				config: { backend: "keepassxc", unlock: "keyfile", database, keyfile },
+			});
+
+			const show = await runSourceCli(["-f", "json", "secret", "config"], homeDir);
+			expect(parseJsonOutput<SecretJsonResult>(show.stdout)).toMatchObject({
+				success: true,
+				configured: true,
+				config: { database, keyfile },
+			});
+
+			const list = await runSourceCli(["-f", "json", "secret", "list"], homeDir);
+			expect(list.exitCode).toBe(0);
+
+			const check = await runSourceCli(["-f", "json", "secret", "check"], homeDir);
+			expect(check.exitCode).toBe(0);
+			expect(parseJsonOutput<SecretJsonResult>(check.stdout)).toMatchObject({ success: true, results: [] });
+
+			const clear = await runSourceCli(["-f", "json", "secret", "config", "clear"], homeDir);
+			expect(clear.exitCode).toBe(0);
+			expect(parseJsonOutput<SecretJsonResult>(clear.stdout)).toEqual({ success: true, cleared: true });
+
+			const showAfterClear = await runSourceCli(["-f", "json", "secret", "config"], homeDir);
+			expect(parseJsonOutput<SecretJsonResult>(showAfterClear.stdout)).toEqual({ success: true, configured: false });
+		},
+	);
+
+	it("renders set, show, and clear in human mode", async () => {
+		const homeDir = await createHome();
+		const database = join(homeDir, "missing.kdbx");
+		const keyfile = join(homeDir, "missing.keyx");
+
+		const set = await runSourceCli(
+			["secret", "config", "set", "--database", database, "--keyfile", keyfile, "--no-verify"],
+			homeDir,
+		);
+		expect(set.exitCode).toBe(0);
+		expect(set.stdout).toContain("secrets: saved (verification skipped)");
+		expect(set.stdout).toContain(`database: ${database}`);
+
+		const show = await runSourceCli(["secret", "config"], homeDir);
+		expect(show.exitCode).toBe(0);
+		expect(show.stdout).toContain("backend: keepassxc");
+		expect(show.stdout).toContain(`keyfile: ${keyfile}`);
+
+		const clear = await runSourceCli(["secret", "config", "clear"], homeDir);
+		expect(clear.exitCode).toBe(0);
+		expect(clear.stdout.trim()).toBe("secrets: cleared");
+	});
+
+	it("merges incremental updates and clears optional fields without re-detecting a discoverable executable", async () => {
+		const homeDir = await createHome();
+		const database = join(homeDir, "missing.kdbx");
+		const keyfile = join(homeDir, "missing.keyx");
+
+		await runSourceCli(
+			[
+				"secret",
+				"config",
+				"set",
+				"--database",
+				database,
+				"--keyfile",
+				keyfile,
+				"--group",
+				"WebSculpt",
+				"--executable",
+				join(homeDir, "keepassxc-cli"),
+				"--no-verify",
+			],
+			homeDir,
+		);
+
+		// Put a discoverable CLI on PATH so a regressed detector would write it back.
+		const binDir = await createWorkDir();
+		const fakeExecutable = join(binDir, process.platform === "win32" ? "keepassxc-cli.EXE" : "keepassxc-cli");
+		await writeFile(fakeExecutable, "", "utf8");
+		if (process.platform !== "win32") {
+			await chmod(fakeExecutable, 0o755);
+		}
+
+		const updated = await runSourceCli(
+			["-f", "json", "secret", "config", "set", "--clear-group", "--clear-executable", "--no-verify"],
+			homeDir,
+			{ env: { PATH: binDir } },
+		);
+		const payload = parseJsonOutput<SecretJsonResult>(updated.stdout);
+
+		expect(updated.exitCode).toBe(0);
+		expect(payload.config).toMatchObject({ database, keyfile });
+		expect(payload.config?.group).toBeUndefined();
+		expect(payload.config?.executable).toBeUndefined();
+	});
+
+	it("clears an invalid secrets section while preserving other fields", async () => {
+		const homeDir = await createHome();
+		const configPath = websculptPath(homeDir, "config.json");
+		await mkdir(dirname(configPath), { recursive: true });
+		await writeFile(configPath, JSON.stringify({ version: "1", cdpProxyPort: 9222, secrets: "broken" }), "utf8");
+
+		const clear = await runSourceCli(["-f", "json", "secret", "config", "clear"], homeDir);
+
+		expect(clear.exitCode).toBe(0);
+		expect(parseJsonOutput<SecretJsonResult>(clear.stdout)).toEqual({ success: true, cleared: true });
+		expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({ version: "1", cdpProxyPort: 9222 });
+	});
+
+	it("does not overwrite a corrupted configuration", async () => {
+		const homeDir = await createHome();
+		const configPath = websculptPath(homeDir, "config.json");
+		await mkdir(dirname(configPath), { recursive: true });
+		const corrupted = "{ not json";
+		await writeFile(configPath, corrupted, "utf8");
+
+		const set = await runSourceCli(
+			[
+				"-f",
+				"json",
+				"secret",
+				"config",
+				"set",
+				"--database",
+				join(homeDir, "db.kdbx"),
+				"--keyfile",
+				join(homeDir, "db.keyx"),
+				"--no-verify",
+			],
+			homeDir,
+		);
+		expect(set.exitCode).toBe(1);
+		expect(parseJsonOutput<SecretJsonResult>(set.stdout).error?.code).toBe("SECRETS_UNAVAILABLE");
+		expect(await readFile(configPath, "utf8")).toBe(corrupted);
+
+		const show = await runSourceCli(["-f", "json", "secret", "config"], homeDir);
+		expect(show.exitCode).toBe(1);
+		expect(await readFile(configPath, "utf8")).toBe(corrupted);
+	});
+
+	realVault("keeps the existing file when the keyfile does not unlock the vault", async () => {
+		const homeDir = await createHome();
+		await createVault(homeDir, [{ domain: "github" }]);
+		// Initialize the default config first so the byte comparison covers the real file.
+		await runSourceCli(["-f", "json", "secret", "config"], homeDir);
+		const configPath = websculptPath(homeDir, "config.json");
+		const before = await readFile(configPath, "utf8");
+		const wrongKeyfile = join(homeDir, "wrong.keyx");
+		await writeFile(wrongKeyfile, "not a keyfile", "utf8");
+
+		const set = await runSourceCli(
+			[
+				"-f",
+				"json",
+				"secret",
+				"config",
+				"set",
+				"--database",
+				join(homeDir, "vault.kdbx"),
+				"--keyfile",
+				wrongKeyfile,
+			],
+			homeDir,
+		);
+
+		expect(set.exitCode).toBe(1);
+		expect(parseJsonOutput<SecretJsonResult>(set.stdout).error?.code).toBe("SECRETS_UNAVAILABLE");
+		expect(await readFile(configPath, "utf8")).toBe(before);
 	});
 });

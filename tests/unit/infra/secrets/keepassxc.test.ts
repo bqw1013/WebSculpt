@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createKeepassxcBackend, type KeepassxcRunner } from "../../../../src/infra/secrets/keepassxc.js";
-import type { KeepassxcProcessResult } from "../../../../src/infra/secrets/process.js";
+import { KeePassxcProcessError, type KeepassxcProcessResult } from "../../../../src/infra/secrets/process.js";
 import type { KeepassxcSecretsConfig } from "../../../../src/infra/secrets/types.js";
 
 interface FakeEntry {
@@ -264,8 +264,83 @@ describe("createKeepassxcBackend readDomain", () => {
 			run,
 		});
 
-		await expect(missingDatabase.listEntries()).rejects.toMatchObject({ code: "SECRETS_UNAVAILABLE" });
-		await expect(missingKeyfile.listEntries()).rejects.toMatchObject({ code: "SECRETS_UNAVAILABLE" });
+		await expect(missingDatabase.listEntries()).rejects.toMatchObject({
+			code: "SECRETS_UNAVAILABLE",
+			message: expect.stringContaining("KeePassXC database"),
+		});
+		await expect(missingKeyfile.listEntries()).rejects.toMatchObject({
+			code: "SECRETS_UNAVAILABLE",
+			message: expect.stringContaining("KeePassXC keyfile"),
+		});
+	});
+
+	it("reports a missing configured executable as SECRETS_UNAVAILABLE with a config suggestion", async () => {
+		const executable = join(tempDir, "absent-keepassxc-cli");
+		const run: KeepassxcRunner = async () => {
+			throw new KeePassxcProcessError("executable_missing", "missing", executable);
+		};
+		const backend = createKeepassxcBackend({ config: createConfig({ executable }), run });
+
+		const error = await backend.probe().catch((reason: unknown) => reason);
+
+		expect(error).toMatchObject({ code: "SECRETS_UNAVAILABLE" });
+		const message = (error as Error).message;
+		expect(message).toContain(`"${executable}"`);
+		expect(message).toContain("secret config set --executable");
+	});
+
+	it("reports a PATH miss with the detected installation in the message", async () => {
+		const detected = join(tempDir, "KeePassXC", "keepassxc-cli");
+		const run: KeepassxcRunner = async () => {
+			throw new KeePassxcProcessError("executable_missing", "missing");
+		};
+		const backend = createKeepassxcBackend({
+			config: createConfig(),
+			run,
+			detectExecutable: async () => detected,
+		});
+
+		const error = await backend.probe().catch((reason: unknown) => reason);
+
+		expect(error).toMatchObject({ code: "SECRETS_UNAVAILABLE" });
+		const message = (error as Error).message;
+		expect(message).toContain("was not found on PATH");
+		expect(message).toContain(`secret config set --executable "${detected}"`);
+	});
+
+	it("reports a PATH miss without a suggestion when no installation is detected", async () => {
+		const run: KeepassxcRunner = async () => {
+			throw new KeePassxcProcessError("executable_missing", "missing");
+		};
+		const backend = createKeepassxcBackend({
+			config: createConfig(),
+			run,
+			detectExecutable: async () => null,
+		});
+
+		const error = await backend.probe().catch((reason: unknown) => reason);
+
+		expect(error).toMatchObject({ code: "SECRETS_UNAVAILABLE" });
+		expect((error as Error).message).toContain('Install KeePassXC or run "websculpt secret config set --executable');
+	});
+
+	it("mentions the master password, keyfile, and group on a non-zero exit without raw output", async () => {
+		const run: KeepassxcRunner = async () => ({
+			stdout: "RAW-STDOUT-SECRET",
+			stderr: "RAW-STDERR-SECRET",
+			exitCode: 1,
+		});
+		const backend = createKeepassxcBackend({ config: createConfig(), run });
+
+		const error = await backend.probe().catch((reason: unknown) => reason);
+
+		expect(error).toMatchObject({ code: "SECRETS_UNAVAILABLE" });
+		const message = (error as Error).message;
+		expect(message).toContain("master password");
+		expect(message).toContain("keyfile");
+		expect(message).toContain("group");
+		expect(message).not.toContain("RAW-STDOUT-SECRET");
+		expect(message).not.toContain("RAW-STDERR-SECRET");
 	});
 });
 

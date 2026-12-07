@@ -1,9 +1,14 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedCommand } from "../../../../src/cli/engine/contract.js";
-import type { KeepassxcSecretsConfig, SecretEntry, SecretsBackend } from "../../../../src/infra/secrets/types.js";
+import {
+	type KeepassxcSecretsConfig,
+	type SecretEntry,
+	SecretError,
+	type SecretsBackend,
+} from "../../../../src/infra/secrets/types.js";
 
 const mocks = vi.hoisted(() => ({
 	listAllCommands: vi.fn<() => ResolvedCommand[]>(),
@@ -14,6 +19,11 @@ vi.mock("../../../../src/cli/engine/registry.js", () => ({
 }));
 
 import { handleSecretCheck } from "../../../../src/cli/meta/secret/check.js";
+import {
+	handleSecretConfigClear,
+	handleSecretConfigSet,
+	handleSecretConfigShow,
+} from "../../../../src/cli/meta/secret/config.js";
 import { handleSecretList } from "../../../../src/cli/meta/secret/list.js";
 import { renderOutput } from "../../../../src/cli/output.js";
 
@@ -195,6 +205,117 @@ describe("secret check", () => {
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc (ready)");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "  github: ok");
+		logSpy.mockRestore();
+	});
+});
+
+describe("secret config", () => {
+	async function createConfigPath(): Promise<string> {
+		const dir = await mkdtemp(join(tmpdir(), "websculpt-secret-config-"));
+		tempDirs.push(dir);
+		return join(dir, "config.json");
+	}
+
+	it("writes a first configuration with --no-verify in human mode", async () => {
+		const configPath = await createConfigPath();
+		const dir = dirname(configPath);
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const result = await handleSecretConfigSet(
+			{ database: join(dir, "vault.kdbx"), keyfile: join(dir, "vault.keyx"), verify: false },
+			{ configPath, detectExecutable: async () => null },
+		);
+		renderOutput(result, "human");
+
+		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: saved (verification skipped)");
+		expect(logSpy).toHaveBeenNthCalledWith(2, "backend: keepassxc");
+		expect(logSpy).toHaveBeenNthCalledWith(3, "unlock: keyfile");
+		const document = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+		expect(document.version).toBe("1");
+		logSpy.mockRestore();
+	});
+
+	it("renders a saved configuration", async () => {
+		const configPath = await writeSecretsConfig();
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const result = await handleSecretConfigShow({ configPath });
+		renderOutput(result, "human");
+
+		const dir = dirname(configPath);
+		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc");
+		expect(logSpy).toHaveBeenNthCalledWith(2, "unlock: keyfile");
+		expect(logSpy).toHaveBeenNthCalledWith(3, `database: ${join(dir, "vault.kdbx")}`);
+		expect(logSpy).toHaveBeenNthCalledWith(4, `keyfile: ${join(dir, "vault.keyx")}`);
+		logSpy.mockRestore();
+	});
+
+	it("renders an actionable message when unconfigured", async () => {
+		const configPath = await createConfigPath();
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(await handleSecretConfigShow({ configPath }), "human");
+
+		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: not configured");
+		expect(logSpy).toHaveBeenNthCalledWith(
+			2,
+			'Run "websculpt secret config set --database <path> --keyfile <path>" to configure it.',
+		);
+		logSpy.mockRestore();
+	});
+
+	it("clears idempotently", async () => {
+		const configuredPath = await writeSecretsConfig();
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(await handleSecretConfigClear({ configPath: configuredPath }), "human");
+		renderOutput(await handleSecretConfigClear({ configPath: configuredPath }), "human");
+
+		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: cleared");
+		expect(logSpy).toHaveBeenNthCalledWith(2, "secrets: nothing to clear");
+		logSpy.mockRestore();
+	});
+
+	it("keeps the file unchanged when the probe fails", async () => {
+		const configPath = await writeSecretsConfig();
+		const original = await readFile(configPath, "utf8");
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const result = await handleSecretConfigSet(
+			{ database: join(dirname(configPath), "other.kdbx") },
+			{
+				configPath,
+				createBackend: () => ({
+					probe: async () => {
+						throw new SecretError("SECRETS_UNAVAILABLE", "probe failed");
+					},
+				}),
+			},
+		);
+		renderOutput(result, "json");
+
+		const payload = JSON.parse(String(logSpy.mock.calls[0]?.[0])) as { success: boolean; error: { code: string } };
+		expect(payload.success).toBe(false);
+		expect(payload.error.code).toBe("SECRETS_UNAVAILABLE");
+		expect(process.exitCode).toBe(1);
+		process.exitCode = undefined;
+		expect(await readFile(configPath, "utf8")).toBe(original);
+		logSpy.mockRestore();
+	});
+
+	it("fails on a corrupted configuration without overwriting it", async () => {
+		const configPath = await createConfigPath();
+		const corrupted = "{ not json";
+		await writeFile(configPath, corrupted, "utf8");
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const result = await handleSecretConfigClear({ configPath });
+		renderOutput(result, "human");
+
+		expect(logSpy).toHaveBeenNthCalledWith(1, expect.stringContaining("SECRETS_UNAVAILABLE"));
+		expect(process.exitCode).toBe(1);
+		process.exitCode = undefined;
+		expect(await readFile(configPath, "utf8")).toBe(corrupted);
 		logSpy.mockRestore();
 	});
 });

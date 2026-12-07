@@ -12,6 +12,8 @@ export interface CliRunResult {
 
 export interface CliRunOptions {
 	cwd?: string;
+	/** Extra environment overrides, applied after the isolated home settings. */
+	env?: NodeJS.ProcessEnv;
 }
 
 const helperDir = fileURLToPath(new URL(".", import.meta.url));
@@ -63,6 +65,7 @@ export async function runSourceCli(
 	const cliEnv: NodeJS.ProcessEnv = {
 		...process.env,
 		...createHomeEnv(homeDir),
+		...options.env,
 	};
 
 	return await new Promise<CliRunResult>((resolveResult, reject) => {

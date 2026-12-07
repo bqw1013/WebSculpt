@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { CONFIG_FILE } from "../paths.js";
+import { readConfigDocument } from "./config-store.js";
 import { type KeepassxcSecretsConfig, secretsUnavailable } from "./types.js";
 
 /**
@@ -18,8 +18,23 @@ export function expandHomePath(value: string): string {
 	return value;
 }
 
+/**
+ * Resolves a path supplied on the command line.
+ *
+ * Expands a leading `~`, then resolves ordinary relative paths against the
+ * current working directory. Only command-line input is normalized; paths
+ * already stored in the configuration keep the strict read rules below.
+ */
+export function normalizeCommandLinePath(value: string): string {
+	return resolve(expandHomePath(value));
+}
+
 function invalidConfig(message: string): never {
 	throw secretsUnavailable(`Invalid secrets configuration: ${message}`);
+}
+
+function invalidInput(message: string): never {
+	throw secretsUnavailable(`Invalid secret config set arguments: ${message}`);
 }
 
 function requirePath(record: Record<string, unknown>, key: string): string {
@@ -34,7 +49,14 @@ function requirePath(record: Record<string, unknown>, key: string): string {
 	return expanded;
 }
 
-function parseSecretsConfig(value: unknown): KeepassxcSecretsConfig {
+/**
+ * Validates an unknown value as a complete `secrets` object and returns the
+ * normalized configuration.
+ *
+ * Paths may use `~` but must otherwise be absolute; relative paths are rejected
+ * so the daemon never reinterprets them against a different working directory.
+ */
+export function validateSecretsConfig(value: unknown): KeepassxcSecretsConfig {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		invalidConfig('"secrets" must be an object.');
 	}
@@ -79,31 +101,74 @@ function parseSecretsConfig(value: unknown): KeepassxcSecretsConfig {
  * unrelated commands.
  */
 export async function readSecretsConfig(configPath: string = CONFIG_FILE): Promise<KeepassxcSecretsConfig | null> {
-	let raw: string;
-	try {
-		raw = await readFile(configPath, "utf-8");
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT") {
-			return null;
-		}
-		throw secretsUnavailable(`Unable to read the secrets configuration at ${configPath}${code ? ` (${code})` : ""}.`);
-	}
-
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw) as unknown;
-	} catch {
-		throw secretsUnavailable(`The configuration at ${configPath} is not valid JSON.`);
-	}
-
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		throw secretsUnavailable(`The configuration at ${configPath} must be a JSON object.`);
-	}
-
-	const secrets = (parsed as Record<string, unknown>).secrets;
-	if (secrets === undefined) {
+	const document = await readConfigDocument(configPath);
+	if (!document || document.secrets === undefined) {
 		return null;
 	}
-	return parseSecretsConfig(secrets);
+	return validateSecretsConfig(document.secrets);
+}
+
+/** Explicit set/clear operations accepted by `secret config set`. */
+export interface SecretsConfigUpdate {
+	database?: string;
+	keyfile?: string;
+	group?: string;
+	executable?: string;
+	clearGroup?: boolean;
+	clearExecutable?: boolean;
+}
+
+function pickPath(key: string, updated: string | undefined, existing: string | undefined): string | undefined {
+	if (updated === undefined) {
+		return existing;
+	}
+	if (updated.trim().length === 0) {
+		invalidInput(`"${key}" must be a non-empty string.`);
+	}
+	return normalizeCommandLinePath(updated);
+}
+
+/**
+ * Builds the next `secrets` configuration from the existing one and explicit
+ * set/clear operations, then re-validates it with the strict rules.
+ *
+ * The first configuration requires both `database` and `keyfile` and always
+ * writes the fixed backend/unlock pair. Later calls merge only the provided
+ * fields so unrelated settings survive; `clearGroup`/`clearExecutable` remove
+ * optional fields. Command-line paths are normalized before validation.
+ */
+export function mergeSecretsConfig(
+	existing: KeepassxcSecretsConfig | null,
+	update: SecretsConfigUpdate,
+): KeepassxcSecretsConfig {
+	if (update.group !== undefined && update.clearGroup) {
+		invalidInput('"--group" and "--clear-group" cannot be used together.');
+	}
+	if (update.executable !== undefined && update.clearExecutable) {
+		invalidInput('"--executable" and "--clear-executable" cannot be used together.');
+	}
+	if (!existing && (update.database === undefined || update.keyfile === undefined)) {
+		invalidInput('The first "secret config set" requires both "--database" and "--keyfile".');
+	}
+
+	const candidate: Record<string, unknown> = {
+		backend: "keepassxc",
+		unlock: "keyfile",
+		database: pickPath("database", update.database, existing?.database),
+		keyfile: pickPath("keyfile", update.keyfile, existing?.keyfile),
+	};
+
+	const group = update.clearGroup ? undefined : (update.group ?? existing?.group);
+	if (group !== undefined) {
+		candidate.group = group;
+	}
+
+	const executable = update.clearExecutable
+		? undefined
+		: pickPath("executable", update.executable, existing?.executable);
+	if (executable !== undefined) {
+		candidate.executable = executable;
+	}
+
+	return validateSecretsConfig(candidate);
 }

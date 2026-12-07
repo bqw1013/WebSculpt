@@ -86,7 +86,7 @@ export async function createSecretsService(options: CreateSecretsServiceOptions 
 	const config = await readSecretsConfig(options.configPath);
 	if (!config) {
 		throw secretsUnavailable(
-			'No "secrets" configuration found in the WebSculpt config. Configure secrets.backend = "keepassxc" to enable credential reads.',
+			'No "secrets" configuration found. Run "websculpt secret config set --database <path> --keyfile <path>" to configure KeePassXC access.',
 		);
 	}
 	const createBackend =

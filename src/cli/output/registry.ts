@@ -71,9 +71,15 @@ import { isScopeShowResult, renderScopeShowResult } from "./renderers/scope.js";
 import {
 	isSecretCheckFailure,
 	isSecretCheckSuccess,
+	isSecretConfigClearResult,
+	isSecretConfigSetResult,
+	isSecretConfigShowResult,
 	isSecretListResult,
 	renderSecretCheckFailure,
 	renderSecretCheckSuccess,
+	renderSecretConfigClear,
+	renderSecretConfigSet,
+	renderSecretConfigShow,
 	renderSecretList,
 } from "./renderers/secret.js";
 import {
@@ -102,6 +108,9 @@ export const renderers: AnyRenderer[] = [
 	// Secret success renderers precede the skill renderers; check success also exposes a `results` array.
 	register(isSecretListResult, renderSecretList),
 	register(isSecretCheckSuccess, renderSecretCheckSuccess),
+	register(isSecretConfigShowResult, renderSecretConfigShow),
+	register(isSecretConfigSetResult, renderSecretConfigSet),
+	register(isSecretConfigClearResult, renderSecretConfigClear),
 	register(isCommandDraftResult, renderDraftResult),
 	register(isExploreNewResult, renderExploreNewResult),
 	register(isExploreAssessResult, renderExploreAssessResult),

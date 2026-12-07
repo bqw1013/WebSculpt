@@ -1,4 +1,5 @@
 import type { SecretField } from "../../types/index.js";
+import { detectKeepassxcExecutable } from "./detect.js";
 import { assertReadableFile, isKeePassxcProcessError, type KeepassxcProcessResult, runKeepassxc } from "./process.js";
 import {
 	type KeepassxcSecretsConfig,
@@ -15,6 +16,8 @@ export type KeepassxcRunner = typeof runKeepassxc;
 export interface KeepassxcBackendOptions {
 	config: KeepassxcSecretsConfig;
 	run?: KeepassxcRunner;
+	/** Detection hook used to suggest an executable when PATH lookup fails. */
+	detectExecutable?: () => Promise<string | null>;
 }
 
 function splitOutput(stdout: string): string[] {
@@ -71,6 +74,16 @@ function parseTotpCode(stdout: string): string | null {
 	return null;
 }
 
+function createExecutableNotFoundMessage(executable: string | undefined, detected: string | null): string {
+	if (executable !== undefined) {
+		return `KeePassXC CLI not found at "${executable}". Update it with "websculpt secret config set --executable <path>".`;
+	}
+	if (detected !== null) {
+		return `KeePassXC CLI "keepassxc-cli" was not found on PATH. Use the detected installation: run 'websculpt secret config set --executable "${detected}"'.`;
+	}
+	return 'KeePassXC CLI "keepassxc-cli" was not found on PATH. Install KeePassXC or run "websculpt secret config set --executable <path>".';
+}
+
 /**
  * Creates a KeePassXC backend that locates entries before reading values.
  *
@@ -80,6 +93,7 @@ function parseTotpCode(stdout: string): string | null {
 export function createKeepassxcBackend(options: KeepassxcBackendOptions): SecretsBackend {
 	const { config } = options;
 	const run = options.run ?? runKeepassxc;
+	const detectExecutable = options.detectExecutable ?? detectKeepassxcExecutable;
 
 	const baseArgs = ["-q", "-k", config.keyfile, "--no-password"];
 
@@ -110,13 +124,17 @@ export function createKeepassxcBackend(options: KeepassxcBackendOptions): Secret
 		} catch (error) {
 			if (isKeePassxcProcessError(error)) {
 				if (error.reason === "aborted") throw error;
+				if (error.reason === "executable_missing") {
+					const detected = error.executable === undefined ? await detectExecutable() : null;
+					throw secretsUnavailable(createExecutableNotFoundMessage(error.executable, detected));
+				}
 				throw secretsUnavailable(error.message);
 			}
 			throw secretsUnavailable(`KeePassXC failed while trying to ${action}.`);
 		}
 		if (result.exitCode !== 0) {
 			throw secretsUnavailable(
-				`KeePassXC could not ${action}. Verify the configured database, keyfile, and group, then run "websculpt secret check".`,
+				`KeePassXC could not ${action}. Check whether the database requires a master password, whether the keyfile matches, and whether the configured group exists.`,
 			);
 		}
 		return result;

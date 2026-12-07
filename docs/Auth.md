@@ -107,7 +107,7 @@ WebSculpt 不会每次新开空白浏览器，而是直接连接你日常运行�
 
 如果只使用免登录、SSO 或扫码平台，完成浏览器准备即可使用；若涉及账密自动登录，使用本地离线密码管理器 [KeePassXC](https://keepassxc.org/) 托管账号：
 
-1. **安装并建库**：安装 KeePassXC（确保 `keepassxc-cli` 在终端 `PATH` 中可用），新建一个专用于自动化的 `.kdbx` 密码库。桌面程序仅用于建库与维护记录，日常登录时无需保持运行。
+1. **安装并建库**：安装 KeePassXC；若 `keepassxc-cli` 不在 `PATH`，配置阶段会自动探测常见安装位置，也可用 `--executable` 指定路径。新建一个专用于自动化的 `.kdbx` 密码库。桌面程序仅用于建库与维护记录，日常登录时无需保持运行。
 2. **仅用密钥文件解锁**：在设置解锁凭据时，主密码保持留空（暂不支持带主密码的既有密码库），勾选密钥文件并生成 `.keyx`，将其与 `.kdbx` 分离存放并备份：
 
    ![KeePassXC 密钥文件解锁设置](assets/keepass-keyfile-zh.svg)
@@ -116,22 +116,26 @@ WebSculpt 不会每次新开空白浏览器，而是直接连接你日常运行�
 
    ![KeePassXC 专用密码库结构](assets/keepass-vault-zh.svg)
 
-### 3.3 写入配置并验证
+### 3.3 配置并验证 KeePassXC 连接
 
-在 `~/.websculpt/config.json` 中补充 `secrets` 字段，保留原有的 `version` 字段（`group` 为可选分组名，省略时从根目录查找）：
+使用 `websculpt secret config set` 写入 `~/.websculpt/config.json` 的 `secrets` 字段，无需手动编辑 JSON：
 
-```json
-{
-  "version": "1",
-  "secrets": {
-    "backend": "keepassxc",
-    "database": "/path/to/websculpt.kdbx",
-    "unlock": "keyfile",
-    "keyfile": "/path/to/websculpt.keyx",
-    "group": "WebSculpt"
-  }
-}
+```bash
+websculpt secret config set \
+  --database /path/to/websculpt.kdbx \
+  --keyfile /path/to/websculpt.keyx
 ```
+
+首次配置必须同时提供 `--database` 与 `--keyfile`；记录不在根目录时加 `--group <name>`，`keepassxc-cli` 不在 `PATH` 时加 `--executable <path>`。
+
+命令默认先确认文件可读、密码库能仅用 keyfile 解锁（配置了分组时确认该分组存在）；通过后才写入，失败不会修改原配置。密码库文件尚未就绪时，可先加 `--no-verify` 保存配置，之后再运行 `websculpt secret check` 验证。查看或清除配置：
+
+```bash
+websculpt secret config          # 只读查看，不输出任何凭据值
+websculpt secret config clear    # 移除 secrets 字段，保留其他配置
+```
+
+完整参数与行为见 [`CLI.md`](./CLI.md#_4-8-secret)。
 
 配置完成后运行自检命令确认密码库可正常解锁、账号记录齐全：
 
@@ -148,8 +152,8 @@ backend: keepassxc (ready)
 
 配置说明：
 
-- `database`、`keyfile` 必须是绝对路径或以 `~` 开头；相对路径会被拒绝。
-- `executable` 可选，必须是 `keepassxc-cli` 的绝对路径；省略时从 `PATH` 查找。
+- 通过 CLI 写入的路径始终是绝对路径；手动编辑配置文件时，`database`、`keyfile` 必须是绝对路径或以 `~` 开头，相对路径会被拒绝。
+- `executable` 可选；省略时从 `PATH` 查找，找不到时会按平台探测常见安装位置并给出可执行的配置建议。
 - 修改 `secrets` 配置后无需重启 daemon，下一次读取凭据时直接生效。
 
 ---
@@ -363,10 +367,13 @@ export default async (page, params, cwd, ctx) => {
 
 ### 6.1 `websculpt secret` 命令
 
-凭据的增删改在 KeePassXC 客户端中完成，CLI 提供以下两条只读命令；默认输出文本，在子命令前加 `-f json` 输出 JSON：
+凭据的增删改在 KeePassXC 客户端中完成，CLI 提供配置管理与只读核对命令；默认输出文本，在子命令前加 `-f json` 输出 JSON：
 
-| 命令 | 作用 | 检查范围 |
+| 命令 | 作用 | 检查范围 / 说明 |
 | :--- | :--- | :--- |
+| `websculpt secret config` | 查看当前 KeePassXC 连接配置 | 未配置时返回 `configured: false`；不输出任何凭据值 |
+| `websculpt secret config set` | 首次写入或增量更新 `secrets` 配置 | 参数、互斥选项与验证行为见 [`CLI.md`](./CLI.md#_4-8-secret) |
+| `websculpt secret config clear` | 幂等移除 `secrets` 配置 | 保留其他字段；合法 JSON 中结构非法的 `secrets` 也可直接清除 |
 | `websculpt secret check [domain]` | 检查密码库能否正常解锁，并核对平台账号记录是否齐全 | 省略 `domain` 时按完整有效命令注册表的 `secrets.required` 核对（不受项目 scope 过滤）；指定 `domain` 时查唯一同名记录（有命令声明时同时校验必填字段） |
 | `websculpt secret list` | 列出密码库中已录入的平台与字段 | 仅输出 `domain` 与字段名 |
 
@@ -394,8 +401,23 @@ export default async (page, params, cwd, ctx) => {
   "success": false,
   "error": {
     "code": "SECRETS_UNAVAILABLE",
-    "message": "KeePassXC CLI \"keepassxc-cli\" was not found. Install KeePassXC, ensure it is on PATH, or set secrets.executable."
+    "message": "KeePassXC CLI \"keepassxc-cli\" was not found on PATH. Install KeePassXC or run \"websculpt secret config set --executable <path>\"."
   }
+}
+```
+
+```json [secret config set]
+{
+  "success": true,
+  "config": {
+    "backend": "keepassxc",
+    "unlock": "keyfile",
+    "database": "/path/to/websculpt.kdbx",
+    "keyfile": "/path/to/websculpt.keyx",
+    "executable": "/usr/bin/keepassxc-cli"
+  },
+  "verified": true,
+  "detectedExecutable": "/usr/bin/keepassxc-cli"
 }
 ```
 
@@ -412,6 +434,8 @@ export default async (page, params, cwd, ctx) => {
 
 :::
 
+读取凭据时（`secret list` / `secret check`），`SECRETS_UNAVAILABLE` 的 message 会区分未配置、配置非法、CLI 缺失、database/keyfile 不可读和解锁失败五类诊断，并给出对应修复方向；这类错误的 error 对象只包含 code 与 message，不透传 KeePassXC 原始输出。`secret config set` 的参数或写入错误同样使用该错误码，但 message 直接说明问题。
+
 ### 6.2 统一错误码
 
 以下错误与认证、环境或 CLI 与 daemon 的连接状态有关，需先按建议动作处理后再重试（业务命令遇站点拦截或验证码仍返回 `BLOCKED`）：
@@ -422,7 +446,7 @@ export default async (page, params, cwd, ctx) => {
 | `MANUAL_LOGIN_REQUIRED` | `<domain>/login` | 遇到扫码、短信、滑块、Magic Link，或 `--wait` 未完成（`reason` 为 `timeout` / `aborted` / `page_closed`） | 展示 `loginUrl`，或执行 `websculpt <domain> login --wait` 等待扫码完成 |
 | `COMMAND_CANCELLED` | daemon（协议级 `cancel`） | 调用方通过 `cancel` 协作取消非 `login --wait` 的 run；CLI 自身只在 `login --wait` 时发送取消 | 按需重试；`login --wait` 的协作取消返回 `MANUAL_LOGIN_REQUIRED` 与 `reason: "aborted"` |
 | `CLIENT_DISCONNECTED` | daemon | 调用方连接断开，命令被强制终止 | 重新连接后重试；daemon 会在有界清理后释放会话与同域锁 |
-| `SECRETS_UNAVAILABLE` | 需要凭据的命令 | 未配置 `secrets`、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败 | 运行 `websculpt secret check` 按提示修复环境 |
+| `SECRETS_UNAVAILABLE` | 需要凭据的命令 | 未配置 `secrets`、`secrets` 配置非法、缺少 `keepassxc-cli`、`.kdbx` / `.keyx` 无法读取或解锁失败 | 按 message 诊断使用 `websculpt secret config set` 修复配置，或运行 `websculpt secret check` 复验环境 |
 | `SECRET_NOT_FOUND` | 需要凭据的命令 | 密码库可正常解锁，但缺少对应 `domain` 记录、缺少字段或存在同名冲突 | 在 KeePassXC 中补录记录或清理重复项 |
 
 扩展命令失败输出示例（`reason` 仅在人工等待未完成时出现）：
