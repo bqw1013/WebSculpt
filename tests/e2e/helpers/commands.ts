@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { installUserCommandPackage } from "../../helpers/command-packages";
 import type { CliRunResult } from "./cli";
-import { parseJsonOutput, runSourceCli } from "./cli";
+import { parseJsonOutput, runCli } from "./cli";
 
 export interface CommandParameter {
 	name: string;
@@ -23,6 +24,7 @@ export interface CommandManifest {
 	secrets?: { required?: string[]; optional?: string[] };
 }
 
+/** A command package written to disk for `command create` or direct installation. */
 export interface CommandPackageBody {
 	code: string;
 	manifest: CommandManifest;
@@ -60,6 +62,7 @@ export interface RegistryIndex {
 	}>;
 }
 
+/** Result of running `command create` for a fixture package. */
 export interface RegisteredUserCommand {
 	createPayload: CommandCreateResult;
 	createResult: CliRunResult;
@@ -138,6 +141,21 @@ export async function writeCommandDir(
 }
 
 /**
+ * Writes an installed user command directly into an isolated home and drops the
+ * cached registry index so the next CLI invocation rescans.
+ *
+ * Use it when an installed command is setup rather than the behavior under
+ * test; installation and validation rules stay covered by the `command create`
+ * and `command import` tests.
+ */
+export async function writeInstalledUserCommand(homeDir: string, packageBody: CommandPackageBody): Promise<string> {
+	return await installUserCommandPackage(homeDir, {
+		manifest: packageBody.manifest,
+		code: packageBody.code,
+	});
+}
+
+/**
  * Registers a user command by writing its package and running `command create`.
  */
 export async function registerUserCommand(
@@ -146,7 +164,7 @@ export async function registerUserCommand(
 	packageBody: CommandPackageBody,
 ): Promise<RegisteredUserCommand> {
 	const commandDirPath = await writeCommandDir(homeDir, dirName, packageBody);
-	const createResult = await runSourceCli(
+	const createResult = await runCli(
 		[
 			"command",
 			"create",

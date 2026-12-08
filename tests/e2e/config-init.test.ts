@@ -1,8 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { createIsolatedHome, readJsonFile, removeTempDir, runSourceCli, websculptPath } from "./helpers/cli";
+import { createIsolatedHome, readJsonFile, removeTempDir, runCli, websculptPath } from "./helpers/cli";
 
-describe("source CLI: config init and lazy initialization", () => {
+describe("config init and lazy initialization", () => {
 	const tempDirs: string[] = [];
 
 	afterEach(async () => {
@@ -13,7 +13,7 @@ describe("source CLI: config init and lazy initialization", () => {
 		const homeDir = await createIsolatedHome();
 		tempDirs.push(homeDir);
 
-		const result = await runSourceCli(["config", "init"], homeDir);
+		const result = await runCli(["config", "init"], homeDir);
 
 		expect(result.exitCode).toBe(0);
 		expect(result.stderr).toBe("");
@@ -34,7 +34,7 @@ describe("source CLI: config init and lazy initialization", () => {
 		const homeDir = await createIsolatedHome();
 		tempDirs.push(homeDir);
 
-		const result = await runSourceCli(["command", "list"], homeDir);
+		const result = await runCli(["command", "list"], homeDir);
 
 		expect(result.exitCode).toBe(0);
 		expect(result.stderr).toBe("");

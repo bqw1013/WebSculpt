@@ -6,7 +6,10 @@ import { normalizeRuntime, resolveEntryFile } from "../../runtime/index.js";
 import { RESERVED_DOMAINS, type ResolvedCommand } from "../contract.js";
 import { getBuiltinCommandsDir } from "../paths.js";
 
-/** Scans a single directory tree for commands. */
+/**
+ * Scans a command root for `<domain>/<action>` packages that contain a manifest
+ * and runtime entry file, skipping reserved domains.
+ */
 export async function scanCommands(baseDir: string, source: "user" | "builtin"): Promise<ResolvedCommand[]> {
 	const results: ResolvedCommand[] = [];
 	try {
@@ -44,11 +47,22 @@ export async function scanCommands(baseDir: string, source: "user" | "builtin"):
 	return results;
 }
 
-/** Scans both user and builtin directories and returns resolved commands sorted by domain then action.
- *  User commands take precedence over built-in commands with the same domain/action. */
-export async function scanAllCommands(): Promise<ResolvedCommand[]> {
-	const userCommands = await scanCommands(USER_COMMANDS_DIR, "user");
-	const builtinDir = getBuiltinCommandsDir();
+/** Optional command roots for a full scan; omitted values use the production locations. */
+export interface ScanAllCommandsOptions {
+	/** User command library; defaults to `USER_COMMANDS_DIR`. */
+	userCommandsDir?: string;
+	/** Packaged builtin directory; defaults to `getBuiltinCommandsDir()`. */
+	builtinDir?: string;
+}
+
+/**
+ * Scans both user and builtin directories and returns resolved commands sorted
+ * by domain then action. User commands take precedence over builtins with the
+ * same domain/action.
+ */
+export async function scanAllCommands(options: ScanAllCommandsOptions = {}): Promise<ResolvedCommand[]> {
+	const userCommands = await scanCommands(options.userCommandsDir ?? USER_COMMANDS_DIR, "user");
+	const builtinDir = options.builtinDir ?? getBuiltinCommandsDir();
 	const builtinCommands = await scanCommands(builtinDir, "builtin");
 
 	// Merge by domain/action so that user commands override builtins.

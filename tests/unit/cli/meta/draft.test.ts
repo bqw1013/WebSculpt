@@ -1,7 +1,23 @@
-import { access, readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { handleCommandDraft, parseParamSpec } from "../../../../src/cli/meta/command/draft.js";
 import { generateBrowserTemplate } from "../../../../src/cli/meta/lib/draft-templates.js";
+
+let tempDir: string;
+
+beforeEach(async () => {
+	tempDir = await mkdtemp(join(tmpdir(), "websculpt-draft-unit-"));
+});
+
+afterEach(async () => {
+	await rm(tempDir, { recursive: true, force: true });
+});
+
+function draftTarget(): string {
+	return join(tempDir, "draft");
+}
 
 describe("parseParamSpec", () => {
 	it("parses a plain name as optional parameter without default", () => {
@@ -79,7 +95,7 @@ describe("handleCommandDraft", () => {
 	});
 
 	it("generates structured README.md and context.md templates", async () => {
-		const result = await handleCommandDraft("test-domain", "test-action", { force: true });
+		const result = await handleCommandDraft("test-domain", "test-action", { force: true, to: draftTarget() });
 		expect(result.success).toBe(true);
 		if (!result.success) return;
 
@@ -91,7 +107,7 @@ describe("handleCommandDraft", () => {
 	});
 
 	it("generates manifest with requiresBrowser and authRequired for node runtime", async () => {
-		const result = await handleCommandDraft("test-domain", "test-action", { force: true });
+		const result = await handleCommandDraft("test-domain", "test-action", { force: true, to: draftTarget() });
 		expect(result.success).toBe(true);
 		if (!result.success) return;
 
@@ -107,7 +123,11 @@ describe("handleCommandDraft", () => {
 	});
 
 	it("generates manifest with requiresBrowser true for browser runtime", async () => {
-		const result = await handleCommandDraft("test-domain", "test-action", { runtime: "browser", force: true });
+		const result = await handleCommandDraft("test-domain", "test-action", {
+			runtime: "browser",
+			force: true,
+			to: draftTarget(),
+		});
 		expect(result.success).toBe(true);
 		if (!result.success) return;
 

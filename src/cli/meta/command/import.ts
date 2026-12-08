@@ -19,11 +19,11 @@ interface ExportIndex {
 }
 
 /**
- * Discovers commands in a package directory by scanning `<dir>/commands/`.
- *
- * Returns a sorted array of `<domain>/<action>` identifiers.
+ * Discovers `<domain>/<action>` directories under `commandsDir` that contain a
+ * manifest and returns their sorted identifiers. An unreadable directory yields
+ * an empty list.
  */
-async function discoverCommandsFromDir(commandsDir: string): Promise<string[]> {
+export async function discoverCommandsFromDir(commandsDir: string): Promise<string[]> {
 	const result: string[] = [];
 	try {
 		const domainDirs = await readdir(commandsDir, { withFileTypes: true });
@@ -33,7 +33,6 @@ async function discoverCommandsFromDir(commandsDir: string): Promise<string[]> {
 			const actionDirs = await readdir(domainPath, { withFileTypes: true });
 			for (const actionDir of actionDirs) {
 				if (!actionDir.isDirectory()) continue;
-				// Verify this directory has a manifest.json
 				try {
 					await access(join(domainPath, actionDir.name, "manifest.json"));
 					result.push(`${domainDir.name}/${actionDir.name}`);
@@ -73,7 +72,7 @@ async function readExportIndex(fromDir: string): Promise<ExportIndex | null> {
 
 /**
  * Splits a `<domain>/<action>` identifier into its parts.
- * Returns null if the identifier does not contain exactly one slash.
+ * Returns null unless both parts are non-empty; a second slash belongs to the action.
  */
 function splitCommandId(cmdId: string): { domain: string; action: string } | null {
 	const slashIdx = cmdId.indexOf("/");
@@ -112,7 +111,6 @@ async function validateImportPackage(fromDir: string): Promise<{
 		const { domain, action } = parts;
 		const cmdDir = join(commandsDir, domain, action);
 
-		// Check reserved domains
 		if (RESERVED_DOMAINS.has(domain)) {
 			errors.set(cmdId, [
 				{
@@ -179,7 +177,11 @@ function manifestHasSecretDependencies(manifest: CommandManifest): boolean {
 }
 
 /** Resolves validated commands to their package and installation paths. */
-function resolveImportTargets(commandsDir: string, commands: ValidatedImportCommand[]): ImportTarget[] {
+function resolveImportTargets(
+	packageCommandsDir: string,
+	targetCommandsDir: string,
+	commands: ValidatedImportCommand[],
+): ImportTarget[] {
 	return commands.map(({ id, manifest }) => {
 		const parts = splitCommandId(id);
 		if (!parts) {
@@ -188,8 +190,8 @@ function resolveImportTargets(commandsDir: string, commands: ValidatedImportComm
 		}
 		return {
 			id,
-			sourceDir: join(commandsDir, parts.domain, parts.action),
-			targetDir: join(USER_COMMANDS_DIR, parts.domain, parts.action),
+			sourceDir: join(packageCommandsDir, parts.domain, parts.action),
+			targetDir: join(targetCommandsDir, parts.domain, parts.action),
 			hasSecretDependencies: manifestHasSecretDependencies(manifest),
 		};
 	});
@@ -242,27 +244,44 @@ async function rebuildIndexBestEffort(): Promise<void> {
 	}
 }
 
+/** Options for validating and installing an export package into a command library. */
+export interface ImportCommandPackageOptions {
+	/** Package directory produced by `command export`. */
+	from: string;
+	/** Replace existing commands at the target paths. */
+	force?: boolean;
+	/** Report planned statuses without writing any files. */
+	dryRun?: boolean;
+	/** Target command library root; defaults to `USER_COMMANDS_DIR`. */
+	commandsDir?: string;
+	/** Staging root for installs; defaults to the shared installation root. */
+	workRoot?: string;
+}
+
+/** Outcome of an import attempt before the registry index is refreshed. */
+export interface ImportCommandPackageOutcome {
+	result: MetaCommandResult;
+	/** Whether the caller must rebuild the registry index. */
+	rebuildIndex: boolean;
+}
+
 /**
- * Imports commands from an export package into the local user command library.
+ * Validates and installs (or plans) an export package without refreshing the
+ * registry index.
  *
  * Flow:
  * 1. Validate the package structure (commands dir must exist, index.json consistency).
  * 2. Validate every command (L1–L3). Abort if any fail.
  * 3. Dry-run plans each install; otherwise install sequentially and stop at the first write failure.
  */
-export async function handleCommandImport(options: {
-	from: string;
-	force?: boolean;
-	dryRun?: boolean;
-}): Promise<MetaCommandResult> {
+export async function importCommandPackage(options: ImportCommandPackageOptions): Promise<ImportCommandPackageOutcome> {
 	try {
 		const fromDir = options.from;
-		const commandsDir = join(fromDir, "commands");
+		const packageCommandsDir = join(fromDir, "commands");
 
-		// Check that commands/ directory exists
 		let hasCommandsDir = false;
 		try {
-			await access(commandsDir);
+			await access(packageCommandsDir);
 			hasCommandsDir = true;
 		} catch {
 			// Missing
@@ -270,18 +289,20 @@ export async function handleCommandImport(options: {
 
 		if (!hasCommandsDir) {
 			return {
-				success: false,
-				error: {
-					code: "MISSING_COMMANDS_DIR",
-					message: `Directory "${commandsDir}" does not exist. Expected a "commands/" directory inside the export package.`,
+				result: {
+					success: false,
+					error: {
+						code: "MISSING_COMMANDS_DIR",
+						message: `Directory "${packageCommandsDir}" does not exist. Expected a "commands/" directory inside the export package.`,
+					},
 				},
+				rebuildIndex: false,
 			};
 		}
 
-		// Discover commands
-		const discovered = await discoverCommandsFromDir(commandsDir);
+		const discovered = await discoverCommandsFromDir(packageCommandsDir);
 
-		// Check index.json consistency if present
+		// index.json is optional; when present it must match the disk.
 		const index = await readExportIndex(fromDir);
 		if (index) {
 			const indexSet = new Set(index.commands);
@@ -292,26 +313,32 @@ export async function handleCommandImport(options: {
 				[...diskSet].some((c) => !indexSet.has(c));
 			if (mismatch) {
 				return {
-					success: false,
-					error: {
-						code: "INDEX_MISMATCH",
-						message: "The index.json commands list does not match the on-disk command directories.",
+					result: {
+						success: false,
+						error: {
+							code: "INDEX_MISMATCH",
+							message: "The index.json commands list does not match the on-disk command directories.",
+						},
 					},
+					rebuildIndex: false,
 				};
 			}
 		}
 
 		if (discovered.length === 0) {
 			return {
-				success: false,
-				error: {
-					code: "NO_COMMANDS_FOUND",
-					message: `No valid command directories found under "${commandsDir}".`,
+				result: {
+					success: false,
+					error: {
+						code: "NO_COMMANDS_FOUND",
+						message: `No valid command directories found under "${packageCommandsDir}".`,
+					},
 				},
+				rebuildIndex: false,
 			};
 		}
 
-		// Validate all commands before any writes
+		// Validate every command before writing so a failure leaves the command library untouched.
 		const { valid, errors } = await validateImportPackage(fromDir);
 
 		if (errors.size > 0) {
@@ -329,10 +356,10 @@ export async function handleCommandImport(options: {
 			};
 			// Attach per-command grouping for JSON consumers.
 			(result as unknown as Record<string, unknown>).perCommandDetails = perCommandDetails;
-			return result;
+			return { result, rebuildIndex: false };
 		}
 
-		const targets = resolveImportTargets(commandsDir, valid);
+		const targets = resolveImportTargets(packageCommandsDir, options.commandsDir ?? USER_COMMANDS_DIR, valid);
 		const force = options.force ?? false;
 
 		if (options.dryRun) {
@@ -340,7 +367,7 @@ export async function handleCommandImport(options: {
 			for (const target of targets) {
 				results.push({ command: target.id, status: await planCommandInstallation(target.targetDir, { force }) });
 			}
-			return { success: true, results };
+			return { result: { success: true, results }, rebuildIndex: false };
 		}
 
 		const results: ImportEntry[] = [];
@@ -349,7 +376,10 @@ export async function handleCommandImport(options: {
 			try {
 				results.push({
 					command: target.id,
-					status: await installCommand(target.sourceDir, target.targetDir, { force }),
+					status: await installCommand(target.sourceDir, target.targetDir, {
+						force,
+						workRoot: options.workRoot,
+					}),
 				});
 			} catch (err) {
 				// Only normalized install failures map to partial results; anything else is a bug.
@@ -360,10 +390,6 @@ export async function handleCommandImport(options: {
 					results.push({ command: remaining.id, status: "not_attempted" });
 				}
 
-				if (hasCommittedWrite(results)) {
-					await rebuildIndexBestEffort();
-				}
-
 				const result: CommandImportResult = {
 					success: false,
 					error: {
@@ -372,11 +398,9 @@ export async function handleCommandImport(options: {
 					},
 					results,
 				};
-				return result;
+				return { result, rebuildIndex: hasCommittedWrite(results) };
 			}
 		}
-
-		await rebuildIndexBestEffort();
 
 		const warnings = buildImportWarnings(targets, results);
 		const result: CommandImportResult = {
@@ -385,14 +409,33 @@ export async function handleCommandImport(options: {
 			...(warnings.length > 0 ? { warnings } : {}),
 		};
 
-		return result;
+		return { result, rebuildIndex: true };
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
 		return {
-			success: false,
-			error: { code: "IMPORT_ERROR", message },
+			result: {
+				success: false,
+				error: { code: "IMPORT_ERROR", message },
+			},
+			rebuildIndex: false,
 		};
 	}
+}
+
+/**
+ * Imports commands from an export package into the local user command library
+ * and refreshes the registry index when the library changed.
+ */
+export async function handleCommandImport(options: {
+	from: string;
+	force?: boolean;
+	dryRun?: boolean;
+}): Promise<MetaCommandResult> {
+	const { result, rebuildIndex: shouldRebuild } = await importCommandPackage(options);
+	if (shouldRebuild) {
+		await rebuildIndexBestEffort();
+	}
+	return result;
 }
 
 /** Registers the `import` sub-command on the given command group. */

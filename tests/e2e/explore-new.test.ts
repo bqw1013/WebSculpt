@@ -2,7 +2,7 @@ import { access, constants, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { createIsolatedHome, parseJsonOutput, removeTempDir, runSourceCli } from "./helpers/cli";
+import { createIsolatedHome, parseJsonOutput, removeTempDir, runCli } from "./helpers/cli";
 
 interface ExploreNewPayload {
 	explore?: {
@@ -129,5 +129,5 @@ async function createExploreTestDirs(tempDirs: string[]): Promise<{ homeDir: str
 }
 
 async function runExploreNew(homeDir: string, workDir: string, args: string[]) {
-	return await runSourceCli(["explore", "new", ...args, "--format", "json"], homeDir, { cwd: workDir });
+	return await runCli(["explore", "new", ...args, "--format", "json"], homeDir, { cwd: workDir });
 }

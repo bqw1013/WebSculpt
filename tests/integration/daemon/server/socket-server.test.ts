@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,9 +16,9 @@ import { createSocketServer, getExecutionCount } from "../../../../src/daemon/se
 
 async function createTestSocketPath(): Promise<string> {
 	if (process.platform === "win32") {
-		return `\\\\.\\pipe\\websculpt-test-${Date.now()}`;
+		return `\\\\.\\pipe\\websculpt-test-${randomUUID()}`;
 	}
-	const dir = join(tmpdir(), `websculpt-test-${Date.now()}`);
+	const dir = join(tmpdir(), `websculpt-test-${randomUUID()}`);
 	await mkdir(dir, { recursive: true });
 	return join(dir, "test.sock");
 }
@@ -275,9 +276,7 @@ describe("socket-server drain mode", () => {
 
 		// Wait until the request has been accepted (executionCount increments)
 		// before flipping restartPending.
-		while (getExecutionCount() === initialExecutionCount) {
-			await new Promise((r) => setTimeout(r, 5));
-		}
+		await waitForCondition(() => getExecutionCount() !== initialExecutionCount);
 		restartPending = true;
 
 		const response = await runPromise;
@@ -293,12 +292,20 @@ describe("socket-server drain mode", () => {
 		const rejectParsed = JSON.parse(rejectResponse);
 		expect(rejectParsed.error?.code).toBe("DAEMON_RESTARTING");
 
-		// Wait for the first run to finish (mocked executeCommand resolves after 200ms).
-		await new Promise((r) => setTimeout(r, 400));
-
-		// Once the active session drops to 0, onStop should be called.
+		// Once the first run drains, the server in restart-pending state calls onStop.
+		await waitForCondition(() => drainOnStop.mock.calls.length === 1);
 		expect(drainOnStop).toHaveBeenCalledTimes(1);
 
 		drainServer.close();
 	});
 });
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!predicate()) {
+		if (Date.now() > deadline) {
+			throw new Error("Timed out waiting for condition");
+		}
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+}

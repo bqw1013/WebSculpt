@@ -17,9 +17,11 @@ import {
  *
  * Wraps `command validate` for the draft directory and persists the result
  * to `validation.json` in the workspace root (success or failure).
+ *
+ * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleCaptureValidate(name: string): Promise<MetaCommandResult> {
-	const workspacePath = getCaptureWorkspacePath(name);
+export async function handleCaptureValidate(name: string, baseDir = process.cwd()): Promise<MetaCommandResult> {
+	const workspacePath = getCaptureWorkspacePath(name, baseDir);
 	try {
 		await access(join(workspacePath, "capture.yaml"), constants.F_OK);
 	} catch {
@@ -33,7 +35,7 @@ export async function handleCaptureValidate(name: string): Promise<MetaCommandRe
 	}
 
 	const captureYaml = await readCaptureYaml(join(workspacePath, "capture.yaml"));
-	const draftPath = getCaptureDraftPath(name);
+	const draftPath = getCaptureDraftPath(name, baseDir);
 	const result = await handleCommandValidate(draftPath, captureYaml.domain, captureYaml.action);
 	const manifestInspection = await inspectCaptureDraftManifest(draftPath, captureYaml);
 	const finalResult: MetaCommandResult =
@@ -61,7 +63,7 @@ export async function handleCaptureValidate(name: string): Promise<MetaCommandRe
 	// Persist validation result so capture status can reference it.
 	const validationRecord = {
 		success: finalResult.success,
-		draftFingerprint: await computeCaptureDraftFingerprint(name, captureYaml),
+		draftFingerprint: await computeCaptureDraftFingerprint(name, captureYaml, baseDir),
 		timestamp: new Date().toISOString(),
 		...(finalResult.success
 			? { warnings: "warnings" in finalResult ? finalResult.warnings : undefined }

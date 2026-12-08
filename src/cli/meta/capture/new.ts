@@ -27,8 +27,14 @@ export interface CaptureNewOptions {
 
 /**
  * Creates a capture workspace with metadata, evidence template, and draft skeleton.
+ *
+ * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleCaptureNew(name: string, options: CaptureNewOptions): Promise<MetaCommandResult> {
+export async function handleCaptureNew(
+	name: string,
+	options: CaptureNewOptions,
+	baseDir = process.cwd(),
+): Promise<MetaCommandResult> {
 	try {
 		if (!VALID_CAPTURE_NAME.test(name)) {
 			return {
@@ -63,8 +69,8 @@ export async function handleCaptureNew(name: string, options: CaptureNewOptions)
 		}
 
 		const runtime = normalizeRuntime(options.runtime);
-		const workspacePath = getCaptureWorkspacePath(name);
-		const draftPath = getCaptureDraftPath(name);
+		const workspacePath = getCaptureWorkspacePath(name, baseDir);
+		const draftPath = getCaptureDraftPath(name, baseDir);
 
 		try {
 			await access(workspacePath, constants.F_OK);

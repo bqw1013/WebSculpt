@@ -1,16 +1,18 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { handleCommandValidate } from "../../../../src/cli/meta/command/validate.js";
 
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+	await Promise.all(tempDirs.splice(0).map(async (dirPath) => await rm(dirPath, { recursive: true, force: true })));
+});
+
 async function createTempDir(): Promise<string> {
-	const dir = join(
-		process.cwd(),
-		"tests",
-		".tmp",
-		`validate-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-	);
-	await mkdir(dir, { recursive: true });
+	const dir = await mkdtemp(join(tmpdir(), "websculpt-validate-"));
+	tempDirs.push(dir);
 	return dir;
 }
 

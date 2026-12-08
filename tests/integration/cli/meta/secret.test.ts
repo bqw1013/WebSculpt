@@ -131,6 +131,16 @@ describe("secret list", () => {
 		process.exitCode = undefined;
 		logSpy.mockRestore();
 	});
+
+	it("renders an explicit message for an empty backend", async () => {
+		const configPath = await writeSecretsConfig();
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		renderOutput(await handleSecretList({ configPath, createBackend: backendWith([]) }), "human");
+
+		expect(logSpy).toHaveBeenCalledWith("No credential entries found in the configured KeePassXC database.");
+		logSpy.mockRestore();
+	});
 });
 
 describe("secret check", () => {
@@ -145,6 +155,7 @@ describe("secret check", () => {
 		});
 		renderOutput(result, "human");
 
+		expect(mocks.listAllCommands).toHaveBeenCalled();
 		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc (ready)");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "  github: ok");
 		logSpy.mockRestore();

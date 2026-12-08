@@ -8,10 +8,12 @@ import { getExploreWorkspacePath, readExploreYaml, readTraceMd, writeExploreYaml
 
 /**
  * Audits an explore workspace's trace.md and persists the result to explore.yaml.
+ *
+ * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleExploreAssess(name: string): Promise<MetaCommandResult> {
+export async function handleExploreAssess(name: string, baseDir = process.cwd()): Promise<MetaCommandResult> {
 	try {
-		const workspacePath = getExploreWorkspacePath(name);
+		const workspacePath = getExploreWorkspacePath(name, baseDir);
 
 		try {
 			await access(workspacePath, constants.F_OK);
@@ -82,7 +84,8 @@ export async function handleExploreAssess(name: string): Promise<MetaCommandResu
 			return result;
 		}
 
-		// Parse Assessment section for candidate/no-candidate
+		// Template guidance lives in HTML comments; strip them so placeholder text
+		// is not parsed as an assessment.
 		const contentWithoutComments = traceContent.replace(/<!--[\s\S]*?-->/g, "");
 		const assessmentMatch = contentWithoutComments.match(/##\s+Assessment\n+([\s\S]*?)(?=\n##\s|$)/);
 		let captureEligible = false;
@@ -99,7 +102,6 @@ export async function handleExploreAssess(name: string): Promise<MetaCommandResu
 			}
 		}
 
-		// Persist assessment to explore.yaml
 		const exploreYamlPath = join(workspacePath, "explore.yaml");
 		const metadata = await readExploreYaml(exploreYamlPath);
 		metadata.assessment = {

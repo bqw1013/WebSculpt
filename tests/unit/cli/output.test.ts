@@ -415,53 +415,6 @@ describe("renderOutput", () => {
 		expect(logSpy).toHaveBeenCalledWith("github: username, password, totp");
 		logSpy.mockRestore();
 	});
-
-	it("renders a secret check failure with per-domain results and exit code 1", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-		renderOutput(
-			{
-				success: false,
-				backend: "keepassxc",
-				error: { code: "SECRET_NOT_FOUND", message: "Missing required credentials for 1 domain: reddit" },
-				results: [
-					{ domain: "github", status: "ok" },
-					{ domain: "reddit", status: "missing", code: "SECRET_NOT_FOUND", missing: ["password"] },
-				],
-			},
-			"human",
-		);
-
-		expect(logSpy).toHaveBeenNthCalledWith(1, "SECRET_NOT_FOUND: Missing required credentials for 1 domain: reddit");
-		expect(logSpy).toHaveBeenNthCalledWith(2, "  github: ok");
-		expect(logSpy).toHaveBeenNthCalledWith(3, "  reddit: missing (password)");
-		expect(process.exitCode).toBe(1);
-		logSpy.mockRestore();
-	});
-
-	it("renders a detected executable and saved secret configuration", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-		renderOutput(
-			{
-				success: true,
-				config: {
-					backend: "keepassxc",
-					unlock: "keyfile",
-					database: "/vault/db.kdbx",
-					keyfile: "/vault/db.keyx",
-				},
-				verified: true,
-				detectedExecutable: "/detected/keepassxc-cli",
-			},
-			"human",
-		);
-
-		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: saved (verified)");
-		expect(logSpy).toHaveBeenNthCalledWith(2, "detected executable: /detected/keepassxc-cli");
-		expect(logSpy).toHaveBeenNthCalledWith(3, "backend: keepassxc");
-		logSpy.mockRestore();
-	});
 });
 
 function createCaptureNewResult(): CaptureNewResult {

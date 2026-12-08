@@ -3,7 +3,20 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INDEX_PATH } from "../../../infra/paths.js";
 import type { RegistryIndex } from "../contract.js";
-import { scanAllCommands } from "./scanner.js";
+import { type ScanAllCommandsOptions, scanAllCommands } from "./scanner.js";
+
+/**
+ * Options for reading or rebuilding the registry index.
+ *
+ * Every field falls back to the production location, version, or command roots,
+ * so callers that omit them keep the default behavior.
+ */
+export interface RegistryIndexOptions extends ScanAllCommandsOptions {
+	/** Index file path; defaults to `INDEX_PATH`. */
+	indexPath?: string;
+	/** Version recorded in the index; defaults to the version in package.json. */
+	appVersion?: string;
+}
 
 /** Reads the app version from package.json. */
 export async function getAppVersion(): Promise<string> {
@@ -15,9 +28,9 @@ export async function getAppVersion(): Promise<string> {
 }
 
 /** Reads and validates the index file, returning null on any error. */
-export async function readIndex(): Promise<RegistryIndex | null> {
+export async function readIndex(options: RegistryIndexOptions = {}): Promise<RegistryIndex | null> {
 	try {
-		const raw = await readFile(INDEX_PATH, "utf-8");
+		const raw = await readFile(options.indexPath ?? INDEX_PATH, "utf-8");
 		const parsed = JSON.parse(raw) as unknown;
 		if (
 			typeof parsed === "object" &&
@@ -36,10 +49,10 @@ export async function readIndex(): Promise<RegistryIndex | null> {
 	}
 }
 
-/** Scans all commands, serializes to RegistryIndex, and writes to INDEX_PATH. */
-export async function rebuildIndex(): Promise<void> {
-	const commands = await scanAllCommands();
-	const appVersion = await getAppVersion();
+/** Scans all commands, serializes to RegistryIndex, and writes to the configured index path. */
+export async function rebuildIndex(options: RegistryIndexOptions = {}): Promise<void> {
+	const commands = await scanAllCommands(options);
+	const appVersion = options.appVersion ?? (await getAppVersion());
 	const index: RegistryIndex = {
 		formatVersion: 1,
 		appVersion,
@@ -50,5 +63,5 @@ export async function rebuildIndex(): Promise<void> {
 			runtime: c.runtime,
 		})),
 	};
-	await writeFile(INDEX_PATH, JSON.stringify(index, null, 2), "utf-8");
+	await writeFile(options.indexPath ?? INDEX_PATH, JSON.stringify(index, null, 2), "utf-8");
 }

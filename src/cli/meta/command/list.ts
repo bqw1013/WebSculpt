@@ -1,14 +1,18 @@
 import type { Command } from "commander";
+import type { ResolvedCommand } from "../../engine/contract.js";
 import { listAllCommands } from "../../engine/registry.js";
 import { listScopedCommands } from "../../engine/scope.js";
-import type { MetaCommandResult } from "../../output.js";
+import type { CommandListResult, MetaCommandResult } from "../../output.js";
 import { renderOutput } from "../../output.js";
 
-/** Lists registered commands and returns them as a normalized result.
- *  When `all` is false and cwd is inside an active scope, only whitelisted commands are returned.
- *  When `domain` is given, only commands whose domain exactly matches are returned (applied after scope selection). */
-export function handleCommandList(all = false, cwd = process.cwd(), domain?: string): MetaCommandResult {
-	const commands = all ? listAllCommands() : listScopedCommands(cwd);
+/**
+ * Normalizes visible commands into the `command list` result, applying an exact
+ * domain filter when `domain` is given.
+ *
+ * @param commands - Commands already selected by scope or `--all`
+ * @param domain - Optional exact domain name to keep
+ */
+export function buildCommandListResult(commands: ResolvedCommand[], domain?: string): CommandListResult {
 	const filtered = domain === undefined ? commands : commands.filter((c) => c.manifest.domain === domain);
 	return {
 		success: true,
@@ -22,6 +26,15 @@ export function handleCommandList(all = false, cwd = process.cwd(), domain?: str
 			authRequired: c.manifest.authRequired,
 		})),
 	};
+}
+
+/**
+ * Lists registered commands as a normalized result. Unless `all` is true, the
+ * nearest active scope filters the command set first; an exact `domain` filter
+ * is applied after scope selection.
+ */
+export function handleCommandList(all = false, cwd = process.cwd(), domain?: string): MetaCommandResult {
+	return buildCommandListResult(all ? listAllCommands() : listScopedCommands(cwd), domain);
 }
 
 /** Registers the `list` sub-command on the given command group. */

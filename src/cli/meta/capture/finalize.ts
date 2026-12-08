@@ -19,12 +19,15 @@ export interface CaptureFinalizeOptions {
  * Performs hard-gated installation: requires a passing validation result
  * and a passing evidence audit before copying the draft to the user command
  * library via `command create`.
+ *
+ * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
 export async function handleCaptureFinalize(
 	name: string,
 	options: CaptureFinalizeOptions = {},
+	baseDir = process.cwd(),
 ): Promise<MetaCommandResult> {
-	const workspacePath = getCaptureWorkspacePath(name);
+	const workspacePath = getCaptureWorkspacePath(name, baseDir);
 	try {
 		await access(join(workspacePath, "capture.yaml"), constants.F_OK);
 	} catch {
@@ -38,7 +41,7 @@ export async function handleCaptureFinalize(
 	}
 
 	const captureYaml = await readCaptureYaml(join(workspacePath, "capture.yaml"));
-	const status = await computeCaptureStatus(name);
+	const status = await computeCaptureStatus(name, baseDir);
 
 	if (!status.readyToFinalize) {
 		const error = buildFinalizeError(status);
@@ -48,8 +51,7 @@ export async function handleCaptureFinalize(
 		};
 	}
 
-	// Install via command create.
-	const draftPath = getCaptureDraftPath(name);
+	const draftPath = getCaptureDraftPath(name, baseDir);
 	const createResult = await handleCommandCreate(captureYaml.domain, captureYaml.action, {
 		fromDir: draftPath,
 		force: options.force ?? captureYaml.commandLibrarySnapshot.conflictSource === "user",
@@ -65,9 +67,8 @@ export async function handleCaptureFinalize(
 		}
 	}
 
-	// Auto-append the newly created command to the nearest active scope.
 	if (createResult.success) {
-		const scopePath = findScope(process.cwd());
+		const scopePath = findScope(baseDir);
 		if (scopePath) {
 			try {
 				const scope = await readScope(scopePath);

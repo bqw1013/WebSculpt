@@ -6,6 +6,11 @@ export default defineConfig({
 		hookTimeout: 20_000,
 		testTimeout: 20_000,
 		include: [],
+		// E2E files run in parallel with the other projects: each test uses an
+		// isolated home and working directory, and tests that need the shared
+		// daemon pipe or a CDP browser skip when the resource is busy. Vitest
+		// treats `fileParallelism` as a top-level option, so it cannot be
+		// configured per project.
 		projects: [
 			{
 				extends: true,
@@ -20,6 +25,7 @@ export default defineConfig({
 				test: {
 					name: "integration",
 					include: ["tests/integration/**/*.test.ts"],
+					setupFiles: ["./tests/integration/setup.ts"],
 					passWithNoTests: true,
 				},
 			},
@@ -28,8 +34,6 @@ export default defineConfig({
 				test: {
 					name: "e2e",
 					include: ["tests/e2e/**/*.test.ts"],
-					fileParallelism: false,
-					retry: 2,
 				},
 			},
 		],

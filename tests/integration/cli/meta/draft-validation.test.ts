@@ -1,4 +1,5 @@
 import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { handleCommandDraft } from "../../../../src/cli/meta/command/draft.js";
@@ -20,7 +21,7 @@ describe("draft output passes validateCommandSource L1-L3", () => {
 	it("node runtime draft passes validation without errors", async () => {
 		const result = await handleCommandDraft("test", "nodecmd", {
 			runtime: "node",
-			to: ".tmp-drafts/test-nodecmd",
+			to: join(tmpdir(), "websculpt-drafts", "test-nodecmd"),
 		});
 		expect(result.success).toBe(true);
 		if (!result.success) return;
@@ -44,7 +45,7 @@ describe("draft output passes validateCommandSource L1-L3", () => {
 	it("browser runtime draft passes validation without errors", async () => {
 		const result = await handleCommandDraft("test", "pwlcmd", {
 			runtime: "browser",
-			to: ".tmp-drafts/test-pwlcmd",
+			to: join(tmpdir(), "websculpt-drafts", "test-pwlcmd"),
 		});
 		expect(result.success).toBe(true);
 		if (!result.success) return;
@@ -68,7 +69,7 @@ describe("draft output passes validateCommandSource L1-L3", () => {
 	it("shell runtime draft passes validation without errors", async () => {
 		const result = await handleCommandDraft("test", "shellcmd", {
 			runtime: "shell",
-			to: ".tmp-drafts/test-shellcmd",
+			to: join(tmpdir(), "websculpt-drafts", "test-shellcmd"),
 		});
 		expect(result.success).toBe(true);
 		if (!result.success) return;
@@ -92,7 +93,7 @@ describe("draft output passes validateCommandSource L1-L3", () => {
 	it("python runtime draft passes validation without errors", async () => {
 		const result = await handleCommandDraft("test", "pycmd", {
 			runtime: "python",
-			to: ".tmp-drafts/test-pycmd",
+			to: join(tmpdir(), "websculpt-drafts", "test-pycmd"),
 		});
 		expect(result.success).toBe(true);
 		if (!result.success) return;
@@ -116,7 +117,7 @@ describe("draft output passes validateCommandSource L1-L3", () => {
 	it("draft with parameters passes validation without errors", async () => {
 		const result = await handleCommandDraft("test", "paramcmd", {
 			runtime: "node",
-			to: ".tmp-drafts/test-paramcmd",
+			to: join(tmpdir(), "websculpt-drafts", "test-paramcmd"),
 			param: ["author:required", "limit:default=10"],
 		});
 		expect(result.success).toBe(true);

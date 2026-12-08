@@ -12,11 +12,12 @@ import { getCaptureWorkspacePath, readCaptureYaml } from "./lib/capture-io.js";
  *
  * Restores the installed command to the snapshot recorded in the workspace's
  * `backup/` directory at import time.
+ *
+ * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleCaptureRestore(name: string): Promise<MetaCommandResult> {
-	const workspacePath = getCaptureWorkspacePath(name);
+export async function handleCaptureRestore(name: string, baseDir = process.cwd()): Promise<MetaCommandResult> {
+	const workspacePath = getCaptureWorkspacePath(name, baseDir);
 
-	// 1. Workspace existence check
 	try {
 		await access(join(workspacePath, "capture.yaml"), constants.F_OK);
 	} catch {
@@ -29,7 +30,6 @@ export async function handleCaptureRestore(name: string): Promise<MetaCommandRes
 		};
 	}
 
-	// 2. Read metadata and check sourceType
 	const captureYaml = await readCaptureYaml(join(workspacePath, "capture.yaml"));
 	if (captureYaml.sourceType === undefined) {
 		return {
@@ -41,7 +41,6 @@ export async function handleCaptureRestore(name: string): Promise<MetaCommandRes
 		};
 	}
 
-	// 3. Check backup/ exists
 	const backupDir = join(workspacePath, "backup");
 	try {
 		await access(backupDir, constants.F_OK);
@@ -58,9 +57,7 @@ export async function handleCaptureRestore(name: string): Promise<MetaCommandRes
 	const { domain, action } = captureYaml;
 	const targetDir = join(USER_COMMANDS_DIR, domain, action);
 
-	// 4. Restore based on sourceType
 	if (captureYaml.sourceType === "user") {
-		// Remove existing target directory if present, then copy backup into it
 		await rm(targetDir, { recursive: true, force: true });
 		await cp(backupDir, targetDir, { recursive: true });
 	} else {
@@ -73,7 +70,6 @@ export async function handleCaptureRestore(name: string): Promise<MetaCommandRes
 		}
 	}
 
-	// 5. Rebuild the command registry index
 	try {
 		await rebuildIndex();
 	} catch {

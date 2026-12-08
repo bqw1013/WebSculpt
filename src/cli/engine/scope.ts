@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Scope, ScopeConfig } from "../types/scope.js";
+import type { ResolvedCommand } from "./contract.js";
 import { listAllCommands } from "./registry.js";
 
 const SCOPE_FILE_NAME = "scope.json";
@@ -49,23 +50,38 @@ export async function writeScope(scopePath: string, scope: ScopeConfig): Promise
 }
 
 /**
- * Resolves the nearest active scope from `cwd` and filters the cached command
- * registry against its whitelist. Missing or stale entries are omitted.
+ * Filters `commands` against the whitelist of the nearest `.websculpt/scope.json`
+ * above `cwd`.
+ *
+ * Returns `commands` unchanged when no scope exists or its contents do not have
+ * the expected shape, so callers degrade to full visibility. An unparsable file
+ * throws. Whitelist entries that have no matching command are omitted.
+ *
+ * @param commands - Resolved commands to filter, typically the loaded registry
+ * @param cwd - Directory whose ancestors are searched for the nearest scope
  */
-export function listScopedCommands(cwd: string): ReturnType<typeof listAllCommands> {
+export function filterCommandsByScope(commands: ResolvedCommand[], cwd: string): ResolvedCommand[] {
 	const scopePath = findScope(cwd);
 	if (!scopePath) {
-		return listAllCommands();
+		return commands;
 	}
 	// Synchronously read the scope file; callers may be synchronous.
 	const raw = readFileSync(scopePath, "utf8");
 	const parsed = JSON.parse(raw) as unknown;
 	if (!isScopeConfig(parsed)) {
-		return listAllCommands();
+		return commands;
 	}
 	const whitelist = new Set(parsed.commands);
-	const all = listAllCommands();
-	return all.filter((c) => whitelist.has(`${c.manifest.domain}/${c.manifest.action}`));
+	return commands.filter((command) => whitelist.has(`${command.manifest.domain}/${command.manifest.action}`));
+}
+
+/**
+ * Filters the cached command registry against the nearest active scope's
+ * whitelist. Without a scope, or with one whose shape is invalid, every cached
+ * command is returned; whitelist entries without an installed command are dropped.
+ */
+export function listScopedCommands(cwd: string): ResolvedCommand[] {
+	return filterCommandsByScope(listAllCommands(), cwd);
 }
 
 function isScopeConfig(value: unknown): value is ScopeConfig {

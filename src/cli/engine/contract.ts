@@ -38,13 +38,30 @@ export interface RegistryIndex {
 	}>;
 }
 
-/** Derives a ResolvedCommand from an index entry by computing commandPath at runtime. */
-export function toResolvedCommand(entry: {
-	manifest: CommandManifest;
-	source: "user" | "builtin";
-	runtime: string;
-}): ResolvedCommand {
-	const baseDir = entry.source === "user" ? USER_COMMANDS_DIR : getBuiltinCommandsDir();
+/** Command roots that override production locations when resolving indexed entries. */
+export interface ResolvedCommandRoots {
+	userCommandsDir?: string;
+	builtinDir?: string;
+}
+
+/**
+ * Derives a ResolvedCommand from an index entry by computing commandPath at runtime.
+ *
+ * @param entry - Indexed manifest, source, and runtime
+ * @param roots - Optional command root overrides; omitted roots use production locations
+ */
+export function toResolvedCommand(
+	entry: {
+		manifest: CommandManifest;
+		source: "user" | "builtin";
+		runtime: string;
+	},
+	roots: ResolvedCommandRoots = {},
+): ResolvedCommand {
+	const baseDir =
+		entry.source === "user"
+			? (roots.userCommandsDir ?? USER_COMMANDS_DIR)
+			: (roots.builtinDir ?? getBuiltinCommandsDir());
 	const actionPath = join(baseDir, entry.manifest.domain, entry.manifest.action);
 	const entryFile = resolveEntryFile(entry.runtime);
 	const commandPath = join(actionPath, entryFile);

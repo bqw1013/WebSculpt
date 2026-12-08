@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -42,9 +43,9 @@ import { splitLines } from "../../../../src/daemon/shared/protocol.js";
 
 async function createTestSocketPath(): Promise<string> {
 	if (process.platform === "win32") {
-		return `\\\\.\\pipe\\websculpt-test-${Date.now()}`;
+		return `\\\\.\\pipe\\websculpt-test-${randomUUID()}`;
 	}
-	const dir = join(tmpdir(), `websculpt-test-${Date.now()}`);
+	const dir = join(tmpdir(), `websculpt-test-${randomUUID()}`);
 	await mkdir(dir, { recursive: true });
 	return join(dir, "test.sock");
 }

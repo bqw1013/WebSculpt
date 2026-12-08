@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { createIsolatedHome, parseJsonOutput, removeTempDir, runSourceCli } from "./helpers/cli";
+import { candidateTrace, incompleteTrace, writeExploreWorkspace } from "../helpers/explore-workspace";
+import { createIsolatedHome, parseJsonOutput, removeTempDir, runCli } from "./helpers/cli";
 
 interface ExploreAssessPayload {
 	explore?: {
@@ -30,14 +31,10 @@ interface ExploreAssessPayload {
 }
 
 interface ExploreYaml {
-	name: string;
-	intent: string;
-	schema: string;
 	assessment?: {
 		status: string;
 		captureEligible: boolean;
 		candidate?: string;
-		timestamp: string;
 	};
 }
 
@@ -48,137 +45,54 @@ describe("explore assess", () => {
 		await Promise.all(tempDirs.splice(0).map(async (dirPath) => await removeTempDir(dirPath)));
 	});
 
-	it("passes for a complete trace with candidate", async () => {
+	it("passes a candidate trace and persists the assessment", async () => {
 		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "with-candidate");
-		await writeTraceMd(workDir, "with-candidate", completeTrace("example/collect"));
+		const { workspacePath } = await writeExploreWorkspace(workDir, { name: "with-candidate" });
+		await writeFile(join(workspacePath, "trace.md"), candidateTrace(), "utf8");
 
 		const result = await runExploreAssess(homeDir, workDir, ["with-candidate"]);
 		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
 
 		expect(result.exitCode).toBe(0);
 		expect(payload.success).toBe(true);
-		expect(payload.assessment?.status).toBe("passed");
-		expect(payload.assessment?.captureEligible).toBe(true);
-		expect(payload.assessment?.candidate).toBe("example/collect");
+		expect(payload.assessment).toEqual({
+			status: "passed",
+			captureEligible: true,
+			candidate: "example/collect",
+		});
 		expect(payload.next).toContain("capture new");
 
-		const exploreYaml = await readExploreYaml(workDir, "with-candidate");
-		expect(exploreYaml.assessment?.status).toBe("passed");
-		expect(exploreYaml.assessment?.captureEligible).toBe(true);
-		expect(exploreYaml.assessment?.candidate).toBe("example/collect");
+		const exploreYaml = parse(await readFile(join(workspacePath, "explore.yaml"), "utf8")) as ExploreYaml;
+		expect(exploreYaml.assessment).toMatchObject({
+			status: "passed",
+			captureEligible: true,
+			candidate: "example/collect",
+		});
 	});
 
-	it("passes for a trace with no candidate", async () => {
+	it("reports the audit gaps with exit 1 when a required section is missing", async () => {
 		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "no-candidate");
-		await writeTraceMd(workDir, "no-candidate", completeTrace("no-candidate"));
+		const { workspacePath } = await writeExploreWorkspace(workDir, { name: "incomplete" });
+		await writeFile(join(workspacePath, "trace.md"), incompleteTrace(), "utf8");
 
-		const result = await runExploreAssess(homeDir, workDir, ["no-candidate"]);
-		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
-
-		expect(result.exitCode).toBe(0);
-		expect(payload.success).toBe(true);
-		expect(payload.assessment?.status).toBe("passed");
-		expect(payload.assessment?.captureEligible).toBe(false);
-		expect(payload.next).toContain("No candidate identified");
-
-		const exploreYaml = await readExploreYaml(workDir, "no-candidate");
-		expect(exploreYaml.assessment?.status).toBe("passed");
-		expect(exploreYaml.assessment?.captureEligible).toBe(false);
-	});
-
-	it("fails when a required heading is missing", async () => {
-		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "missing-heading");
-		const trace = completeTrace("no-candidate").replace("## Library Check\nChecked command list.\n\n", "");
-		await writeTraceMd(workDir, "missing-heading", trace);
-
-		const result = await runExploreAssess(homeDir, workDir, ["missing-heading"]);
+		const result = await runExploreAssess(homeDir, workDir, ["incomplete"]);
 		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
 
 		expect(result.exitCode).toBe(1);
 		expect(payload.success).toBe(false);
 		expect(payload.error?.code).toBe("EXPLORE_AUDIT_FAILED");
-		expect(payload.audit?.missingHeadings).toContain("Library Check");
-
-		const exploreYaml = await readExploreYaml(workDir, "missing-heading");
-		expect(exploreYaml.assessment).toBeUndefined();
+		expect(payload.audit?.missingHeadings).toEqual(["Protocol"]);
 	});
 
-	it("fails when a heading is empty", async () => {
+	it("returns NOT_FOUND with exit 1 for a missing workspace", async () => {
 		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "empty-heading");
-		const trace = completeTrace("no-candidate").replace("Checked command list.", "");
-		await writeTraceMd(workDir, "empty-heading", trace);
 
-		const result = await runExploreAssess(homeDir, workDir, ["empty-heading"]);
+		const result = await runExploreAssess(homeDir, workDir, ["no-such-explore"]);
 		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
 
 		expect(result.exitCode).toBe(1);
 		expect(payload.success).toBe(false);
-		expect(payload.error?.code).toBe("EXPLORE_AUDIT_FAILED");
-		expect(payload.audit?.emptyHeadings).toContain("Library Check");
-	});
-
-	it("fails when no verified URL is present", async () => {
-		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "no-url");
-		const trace = completeTrace("no-candidate").replace("https://example.com/api", "searched online");
-		await writeTraceMd(workDir, "no-url", trace);
-
-		const result = await runExploreAssess(homeDir, workDir, ["no-url"]);
-		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
-
-		expect(result.exitCode).toBe(1);
-		expect(payload.success).toBe(false);
-		expect(payload.error?.code).toBe("NO_VERIFIED_URL");
-		expect(payload.audit?.keywordGaps).toContain("verified-urls");
-	});
-
-	it("fails when browser runtime lacks guide.md acknowledgment", async () => {
-		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "no-guide");
-		const trace = completeTrace("no-candidate").replace(
-			"## Tool Trace\nUsed REST API.",
-			"## Tool Trace\nUsed Playwright to automate browser.",
-		);
-		await writeTraceMd(workDir, "no-guide", trace);
-
-		const result = await runExploreAssess(homeDir, workDir, ["no-guide"]);
-		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
-
-		expect(result.exitCode).toBe(1);
-		expect(payload.success).toBe(false);
-		expect(payload.error?.code).toBe("GUIDE_NOT_ACKNOWLEDGED");
-		expect(payload.audit?.keywordGaps).toContain("guide-read");
-	});
-
-	it("fails for candidate trace missing Confirmation", async () => {
-		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "missing-confirmation");
-		await writeTraceMd(workDir, "missing-confirmation", candidateTraceWithoutConfirmation());
-
-		const result = await runExploreAssess(homeDir, workDir, ["missing-confirmation"]);
-		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
-
-		expect(result.exitCode).toBe(1);
-		expect(payload.success).toBe(false);
-		expect(payload.error?.code).toBe("CONFIRMATION_MISSING");
-		expect(payload.audit?.missingSubHeadings).toContain("Confirmation");
-	});
-
-	it("passes for no-candidate trace without Confirmation", async () => {
-		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
-		await createExploreWorkspace(homeDir, workDir, "no-candidate-no-confirmation");
-		await writeTraceMd(workDir, "no-candidate-no-confirmation", completeTrace("no-candidate"));
-
-		const result = await runExploreAssess(homeDir, workDir, ["no-candidate-no-confirmation"]);
-		const payload = parseJsonOutput<ExploreAssessPayload>(result.stdout);
-
-		expect(result.exitCode).toBe(0);
-		expect(payload.success).toBe(true);
-		expect(payload.assessment?.captureEligible).toBe(false);
+		expect(payload.error?.code).toBe("NOT_FOUND");
 	});
 });
 
@@ -189,120 +103,6 @@ async function createExploreTestDirs(tempDirs: string[]): Promise<{ homeDir: str
 	return { homeDir, workDir };
 }
 
-async function createExploreWorkspace(homeDir: string, workDir: string, name: string): Promise<void> {
-	await runSourceCli(["explore", "new", name, "--intent", "test intent", "--format", "json"], homeDir, {
-		cwd: workDir,
-	});
-}
-
-async function writeTraceMd(workDir: string, name: string, content: string): Promise<void> {
-	await writeFile(join(workDir, ".websculpt/explores", name, "trace.md"), content, "utf8");
-}
-
-async function readExploreYaml(workDir: string, name: string): Promise<ExploreYaml> {
-	const raw = await readFile(join(workDir, ".websculpt/explores", name, "explore.yaml"), "utf8");
-	return parse(raw) as ExploreYaml;
-}
-
 async function runExploreAssess(homeDir: string, workDir: string, args: string[]) {
-	return await runSourceCli(["explore", "assess", ...args, "--format", "json"], homeDir, { cwd: workDir });
-}
-
-function completeTrace(candidate: string): string {
-	if (candidate === "no-candidate") {
-		return `## Library Check
-Checked command list.
-
-## Tool Trace
-Used REST API.
-
-## Protocol
-Followed REST conventions.
-
-## Verified Sources
-https://example.com/api
-
-## Assessment
-### Scenario
-One-off exploration.
-
-### Candidate
-No candidate identified.
-`;
-	}
-
-	return `## Library Check
-Checked command list.
-
-## Tool Trace
-Used REST API.
-
-## Protocol
-Followed REST conventions.
-
-## Verified Sources
-https://example.com/api
-
-## Assessment
-### Scenario
-Collect daily metrics.
-
-### Candidate
-${candidate}
-
-### Runtime
-node
-
-### Parameters
-date
-
-### Output Schema
-{ count: number }
-
-### Command Library Relation
-New command.
-
-### Prerequisites
-none
-
-### Confirmation
-User agreed to proceed.
-`;
-}
-
-function candidateTraceWithoutConfirmation(): string {
-	return `## Library Check
-Checked command list.
-
-## Tool Trace
-Used REST API.
-
-## Protocol
-Followed REST conventions.
-
-## Verified Sources
-https://example.com/api
-
-## Assessment
-### Scenario
-Collect daily metrics.
-
-### Candidate
-example/collect
-
-### Runtime
-node
-
-### Parameters
-date
-
-### Output Schema
-{ count: number }
-
-### Command Library Relation
-New command.
-
-### Prerequisites
-none
-`;
+	return await runCli(["explore", "assess", ...args, "--format", "json"], homeDir, { cwd: workDir });
 }

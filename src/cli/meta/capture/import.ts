@@ -43,7 +43,7 @@ async function resolveInstalledCommand(domain: string, action: string) {
  * Generates a default workspace name: `<domain>-<action>-<YYMMDD>`.
  * Appends incremental suffix (`-1`, `-2`) on collision.
  */
-async function generateWorkspaceName(domain: string, action: string): Promise<string> {
+async function generateWorkspaceName(domain: string, action: string, baseDir: string): Promise<string> {
 	const now = new Date();
 	const yy = String(now.getFullYear()).slice(2);
 	const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -53,7 +53,7 @@ async function generateWorkspaceName(domain: string, action: string): Promise<st
 	let candidate = baseName;
 	let suffix = 0;
 	while (true) {
-		const workspacePath = getCaptureWorkspacePath(candidate);
+		const workspacePath = getCaptureWorkspacePath(candidate, baseDir);
 		try {
 			await access(workspacePath, constants.F_OK);
 			suffix += 1;
@@ -70,11 +70,14 @@ async function generateWorkspaceName(domain: string, action: string): Promise<st
  * Creates a capture workspace from an installed command's artifacts,
  * synthesizing a validation record so the workspace starts in a fully
  * `done` state.
+ *
+ * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
 export async function handleCaptureImport(
 	domain: string,
 	action: string,
 	options: CaptureImportOptions,
+	baseDir = process.cwd(),
 ): Promise<MetaCommandResult> {
 	try {
 		const command = await resolveInstalledCommand(domain, action);
@@ -113,7 +116,7 @@ export async function handleCaptureImport(
 					},
 				};
 			}
-			const workspacePath = getCaptureWorkspacePath(options.name);
+			const workspacePath = getCaptureWorkspacePath(options.name, baseDir);
 			try {
 				await access(workspacePath, constants.F_OK);
 				return {
@@ -128,37 +131,32 @@ export async function handleCaptureImport(
 			}
 			name = options.name;
 		} else {
-			name = await generateWorkspaceName(domain, action);
+			name = await generateWorkspaceName(domain, action, baseDir);
 		}
 
-		const workspacePath = getCaptureWorkspacePath(name);
-		const draftPath = getCaptureDraftPath(name);
+		const workspacePath = getCaptureWorkspacePath(name, baseDir);
+		const draftPath = getCaptureDraftPath(name, baseDir);
 		const runtime = command.runtime;
 		const entryFile = resolveEntryFile(runtime);
 
 		await mkdir(draftPath, { recursive: true });
 
-		// Copy draft files from installed command
 		await copyFile(join(commandDir, "manifest.json"), join(draftPath, "manifest.json"));
 		await copyFile(join(commandDir, entryFile), join(draftPath, entryFile));
 		await copyFile(join(commandDir, "README.md"), join(draftPath, "README.md"));
 
-		// Copy or create context.md
 		try {
 			await copyFile(join(commandDir, "context.md"), join(draftPath, "context.md"));
 		} catch {
 			await writeFile(join(draftPath, "context.md"), "", "utf8");
 		}
 
-		// Copy evidence.md to workspace root
 		await copyFile(evidencePath, join(workspacePath, "evidence.md"));
 
-		// Record source type and create backup snapshot
 		const sourceType: "user" | "builtin" = command.source as "user" | "builtin";
 		const backupDir = join(workspacePath, "backup");
 		await cp(commandDir, backupDir, { recursive: true });
 
-		// Generate capture.yaml
 		const commandLibrarySnapshot = await scanCommandLibrarySnapshot(domain, action);
 		const metadata: CaptureYaml = {
 			name,
@@ -175,8 +173,7 @@ export async function handleCaptureImport(
 		};
 		await writeCaptureYaml(join(workspacePath, "capture.yaml"), metadata);
 
-		// Generate synthetic validation.json with computed fingerprint
-		const fingerprint = await computeCaptureDraftFingerprint(name, metadata);
+		const fingerprint = await computeCaptureDraftFingerprint(name, metadata, baseDir);
 		await writeValidationRecord(workspacePath, {
 			success: true,
 			draftFingerprint: fingerprint,

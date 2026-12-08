@@ -16,9 +16,7 @@ import { renderOutput } from "../../output.js";
  * - `<domain>/<action>` → the single resolved command.
  * - Mixed identifiers → union of all matches.
  */
-function resolveExportCommands(identifiers: string[]): ResolvedCommand[] {
-	const all = listAllCommands();
-
+function resolveExportCommands(identifiers: string[], all: ResolvedCommand[] = listAllCommands()): ResolvedCommand[] {
 	if (identifiers.length === 0) {
 		return all;
 	}
@@ -55,8 +53,7 @@ function resolveExportCommands(identifiers: string[]): ResolvedCommand[] {
 }
 
 /**
- * Checks whether a directory exists and is non-empty.
- * Returns true if the directory exists and contains at least one entry.
+ * Returns true when the directory exists and contains at least one entry.
  */
 async function isNonEmptyDir(dirPath: string): Promise<boolean> {
 	try {
@@ -70,21 +67,28 @@ async function isNonEmptyDir(dirPath: string): Promise<boolean> {
 /** Known asset files in a command directory that should be included in the export. */
 const ASSET_FILES = ["README.md", "context.md", "evidence.md"];
 
+/** Options for writing a portable export package. */
+export interface ExportCommandPackageOptions {
+	/** Target directory for the export package. */
+	to: string;
+	/** Replace the contents of a non-empty target directory. */
+	force?: boolean;
+}
+
 /**
- * Exports resolved commands into a portable directory package.
+ * Writes a portable export package for the given commands.
  *
- * The export package structure:
- *   <toDir>/index.json            — command list
- *   <toDir>/commands/<domain>/<action>/ — per-command assets
+ * When `allCommands` is omitted the resolved command library (user commands
+ * taking precedence over builtins) supplies the identifier matches.
  */
-export async function handleCommandExport(
+export async function exportCommandPackage(
 	identifiers: string[],
-	options: { to: string; force?: boolean },
+	options: ExportCommandPackageOptions,
+	allCommands?: ResolvedCommand[],
 ): Promise<MetaCommandResult> {
 	try {
 		const targetDir = options.to;
 
-		// Check for non-empty target directory
 		const nonEmpty = await isNonEmptyDir(targetDir);
 		if (nonEmpty && !options.force) {
 			return {
@@ -96,8 +100,7 @@ export async function handleCommandExport(
 			};
 		}
 
-		// Resolve commands to export
-		const commands = resolveExportCommands(identifiers);
+		const commands = resolveExportCommands(identifiers, allCommands);
 
 		if (commands.length === 0) {
 			return {
@@ -109,9 +112,8 @@ export async function handleCommandExport(
 			};
 		}
 
-		// Prepare target directory
 		if (nonEmpty && options.force) {
-			// Remove existing contents so we can start fresh
+			// Clear the target so a forced export cannot leave stale files behind.
 			const entries = await readdir(targetDir);
 			await Promise.all(entries.map((e) => rm(join(targetDir, e), { recursive: true, force: true })));
 		}
@@ -123,7 +125,6 @@ export async function handleCommandExport(
 		const exportedCommands: string[] = [];
 		let hasEvidence = false;
 
-		// Copy each command's directory
 		for (const cmd of commands) {
 			const cmdKey = `${cmd.manifest.domain}/${cmd.manifest.action}`;
 			exportedCommands.push(cmdKey);
@@ -133,14 +134,11 @@ export async function handleCommandExport(
 			const targetCmdDir = join(commandsDir, cmd.manifest.domain, cmd.manifest.action);
 			await mkdir(targetCmdDir, { recursive: true });
 
-			// Copy manifest.json
 			await copyFile(join(sourceCmdDir, "manifest.json"), join(targetCmdDir, "manifest.json"));
 
-			// Copy the entry file (commandPath points to it)
 			const entryFileName = basename(cmd.commandPath);
 			await copyFile(cmd.commandPath, join(targetCmdDir, entryFileName));
 
-			// Copy optional asset files
 			for (const asset of ASSET_FILES) {
 				const assetPath = join(sourceCmdDir, asset);
 				try {
@@ -155,7 +153,6 @@ export async function handleCommandExport(
 			}
 		}
 
-		// Write index.json
 		await writeFile(join(targetDir, "index.json"), JSON.stringify({ commands: exportedCommands }, null, 2));
 
 		const result: CommandExportResult = {
@@ -183,6 +180,20 @@ export async function handleCommandExport(
 			error: { code: "EXPORT_ERROR", message },
 		};
 	}
+}
+
+/**
+ * Exports resolved commands into a portable directory package.
+ *
+ * The export package structure:
+ *   <toDir>/index.json            — command list
+ *   <toDir>/commands/<domain>/<action>/ — per-command assets
+ */
+export async function handleCommandExport(
+	identifiers: string[],
+	options: ExportCommandPackageOptions,
+): Promise<MetaCommandResult> {
+	return await exportCommandPackage(identifiers, options);
 }
 
 /** Registers the `export` sub-command on the given command group. */

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import {
 	parseJsonOutput,
 	removeTempDir,
 	repoRoot,
-	runSourceCli,
+	runCli,
 	sourceCliEntry,
 	tsxCliPath,
 	websculptPath,
@@ -17,8 +17,9 @@ import {
 /**
  * Real two-stage Ctrl+C acceptance is only automatable on POSIX, where
  * `child.kill("SIGINT")` is delivered as a signal. Windows console Ctrl+C
- * requires an interactive terminal and is verified manually in OpenSpec task
- * 7.3; unit tests cover the listener semantics separately.
+ * requires an interactive terminal and is verified with
+ * `tests/e2e/manual/run-sigint-probe.mjs`; unit tests cover the listener
+ * semantics separately.
  */
 describe.skipIf(process.platform === "win32")("auth cancellation", () => {
 	const tempDirs: string[] = [];
@@ -71,6 +72,8 @@ describe.skipIf(process.platform === "win32")("auth cancellation", () => {
 			join(actionDir, "command.js"),
 			[
 				"export default async (page, params, cwd, ctx) => {",
+				'  const { writeFile } = await import("node:fs/promises");',
+				'  await writeFile(process.env.WEBSCULPT_TEST_WAIT_MARKER, "waiting");',
 				"  const result = await ctx.waitUntil(async () => null, { timeoutMs: 60000, intervalMs: 500 });",
 				"  if (!result.ok) {",
 				'    const error = new Error("manual login pending");',
@@ -89,10 +92,12 @@ describe.skipIf(process.platform === "win32")("auth cancellation", () => {
 	async function runWaitingCliAndInterrupt(
 		homeDir: string,
 	): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+		const markerPath = join(homeDir, "waiting.marker");
 		const env = {
 			...process.env,
 			HOME: homeDir,
 			USERPROFILE: homeDir,
+			WEBSCULPT_TEST_WAIT_MARKER: markerPath,
 		};
 		const child = spawn(process.execPath, [tsxCliPath, sourceCliEntry, "canceltest", "login", "--wait"], {
 			cwd: repoRoot,
@@ -112,10 +117,23 @@ describe.skipIf(process.platform === "win32")("auth cancellation", () => {
 		const exited = new Promise<number | null>((resolve) => {
 			child.on("close", (code) => resolve(code));
 		});
-		// Give the daemon time to start, acquire a page, and enter waitUntil.
-		await new Promise((resolve) => setTimeout(resolve, 4000));
+		// Wait until the handler has entered waitUntil before interrupting.
+		await waitForFile(markerPath);
 		child.kill("SIGINT");
 		return { exitCode: await exited, stdout, stderr };
+	}
+
+	async function waitForFile(filePath: string, timeoutMs = 30_000): Promise<void> {
+		const deadline = Date.now() + timeoutMs;
+		while (Date.now() < deadline) {
+			try {
+				await access(filePath);
+				return;
+			} catch {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+		}
+		throw new Error(`Timed out waiting for ${filePath}`);
 	}
 
 	it("returns aborted output and exit 130 for a waiting login", { timeout: 120_000 }, async (ctx) => {
@@ -140,7 +158,7 @@ describe.skipIf(process.platform === "win32")("auth cancellation", () => {
 			expect(payload.success).toBe(false);
 			expect(payload.error).toMatchObject({ code: "MANUAL_LOGIN_REQUIRED", reason: "aborted" });
 		} finally {
-			await runSourceCli(["daemon", "stop"], homeDir).catch(() => {});
+			await runCli(["daemon", "stop"], homeDir).catch(() => {});
 		}
 	});
 });
