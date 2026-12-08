@@ -95,7 +95,7 @@ return { loggedOut: true };
 
 认证命令依赖本机密码库或真实登录态且通常参数极少，按以下口径配合 `SKILL.md` 的 capture 流程执行：
 
-- **编写账密 `login` 前**：先运行 `websculpt secret check <domain>` 确认本机密码库记录齐全；缺库或漏录时先提示用户补齐，再继续实测。
+- **编写账密 `login` 前**：先运行 `websculpt secret check <domain>` 确认本机密码库记录齐全；缺库或漏录时加载 `websculpt-secret` 引导补齐，再继续实测。
 - **沉淀顺序与会话保护**：推荐按 `auth-status` → `login` → `logout` 顺序沉淀；测试会注销现有登录态的分支前，先确认可恢复（扫码类需提前告知用户），测完按需恢复登录态。
 - **安装后测试**：按状态与分支覆盖验收，替代普通命令的“多组参数组合”：
   - `auth-status`：未登录返回 `loggedIn: false`（不抛错）；已登录返回 `loggedIn: true`；检测异常时抛错。

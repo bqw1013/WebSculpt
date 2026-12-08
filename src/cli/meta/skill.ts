@@ -156,7 +156,7 @@ function getBuiltInSkillNames(): string[] {
 			// fall through
 		}
 	}
-	return ["websculpt-explore", "websculpt-capture", "websculpt-library", "websculpt-maintain"];
+	return ["websculpt-explore", "websculpt-capture", "websculpt-library", "websculpt-maintain", "websculpt-secret"];
 }
 
 /** Installs the WebSculpt skill to agent directories. */

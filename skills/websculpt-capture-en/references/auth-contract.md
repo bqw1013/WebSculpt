@@ -95,7 +95,7 @@ return { loggedOut: true };
 
 Authentication commands depend on the local vault or live login state and typically take few parameters; follow these rules alongside `SKILL.md`'s capture workflow:
 
-- **Before authoring an account/password `login`**: run `websculpt secret check <domain>` to confirm the local vault record is ready; if the vault or fields are missing, prompt the user to fill them in before testing.
+- **Before authoring an account/password `login`**: run `websculpt secret check <domain>` to confirm the local vault record is ready; if the vault or fields are missing, load `websculpt-secret` to guide setup before testing.
 - **Authoring order and session protection**: prefer capturing in the order `auth-status` → `login` → `logout`. Before testing branches that sign out an existing session, confirm recovery is possible (notify the user first for QR platforms) and restore login state afterward if needed.
 - **Post-installation testing**: cover state and branch scenarios instead of the standard "multiple parameter combinations":
   - `auth-status`: returns `loggedIn: false` when logged out (no throw); returns `loggedIn: true` when logged in; throws on detection failure.

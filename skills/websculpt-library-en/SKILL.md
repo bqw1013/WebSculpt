@@ -97,7 +97,7 @@ websculpt command import --from ./my-commands --force
 - By default, if a command with the same name already exists locally, it is **skipped**.
 - `--force` overwrites existing commands. `--dry-run` reports what would be imported and any conflicts without modifying files.
 - All commands in the package are validated before anything is written. If any command fails validation, the entire import aborts without writing files.
-- When importing commands that declare credential dependencies, run `websculpt secret check` as prompted to verify the local password vault.
+- When importing commands that declare credential dependencies, run `websculpt secret check` as prompted to verify the local password vault; if the vault or entries are missing, load `websculpt-secret` to complete setup.
 
 ### Before sharing
 
