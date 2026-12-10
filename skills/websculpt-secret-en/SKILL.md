@@ -112,6 +112,8 @@ After the user saves, verify the vault—finish once all checks return `ok`:
 websculpt secret check [domain]        # Omit domain to check all required platforms; specify domain to check one
 ```
 
+> Note: `secret check` only verifies that the entry and fields exist, not that the password value itself is correct; actual credential validity must be confirmed during live login testing.
+
 ---
 
 - Always check `--help` for full flags and behavior before invoking `websculpt secret` or `keepassxc-cli` subcommands.

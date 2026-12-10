@@ -112,6 +112,8 @@ websculpt secret config set --group <name>                                     #
 websculpt secret check [domain]        # 省略 domain 核对全库，指定 domain 核对单平台
 ```
 
+> 注意：`secret check` 仅校验条目与字段存在，不校验密码值本身是否正确；实际账密有效性须在登录实测时验证。
+
 ---
 
 - `websculpt secret` 与 `keepassxc-cli` 各子命令的完整参数与行为，调用前均以各自 `--help` 为准。

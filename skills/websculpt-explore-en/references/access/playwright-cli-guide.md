@@ -188,6 +188,8 @@ After entering the target page, simultaneously complete status judgment and clue
 
 Prioritize using `eval` for small-step validation. `snapshot` is used to understand interactive elements and page structure. During probing, casually record discovered stable clues; do not wait until the task ends to supplement.
 
+**Prefer passive observation over active probing**: prioritize observing the page's natural network requests via `requests` + `response-body`, and do not bypass front-end signing logic by blindly calling `eval(fetch(...))` against protected internal endpoints (except same-origin public JSON endpoints confirmed to have no dynamic signature). Validate selectors on the already-loaded DOM whenever possible; when verifying pagination, filters, or parameter changes, slow down and perform only the minimal necessary checks (such as turning 1 page or testing 1 comparative parameter set) rather than rapid reloads or broad sweeps.
+
 ### Loading Timeout Troubleshooting
 
 If `goto` results in a page that is unresponsive or times out for a long time, consider the following troubleshooting strategies:
@@ -236,14 +238,21 @@ When the page requires login to continue:
 3. Pause automation and let the user manually log in in the browser. **Do not ask for or handle the user's password.**
 4. After user confirmation, refresh or re-navigate to continue.
 
+Additional hard rules for login-state and authentication exploration:
+
+- **Redact extracted data to prevent PII and credential leaks**: never return full `document.body.innerText`, `innerHTML`, or `outerHTML` from `eval` (usernames, emails, and hidden CSRF tokens remain permanently in the conversation transcript); extract only needed fields and redact PII inside the script. Never write OAuth callback fragments, logout URLs with session tokens, or QR codes into `trace.md`, logs, or output.
+- **Single attempt; never fabricate failed logins**: do not submit fake credentials to inspect error text; if an automatic login or OAuth attempt fails on the first try, stop automatic retries and let the user log in manually in the browser before continuing exploration.
+
 ## 7. Anti-Bot and Rate Control
 
 If the page shows CAPTCHA, 403/429, content is human-visible but automation retrieval is empty, continuous requests cause abnormal redirects, or extra verification is required, it indicates anti-bot or access restrictions. At this time you should:
 
-- Reduce operation frequency
+- Reduce operation frequency and probe the same site serially (no concurrent requests, no rapid login/logout toggling)
 - Prioritize reusing the user's real browser session
-- Avoid opening a large number of detail pages in a short time
+- Avoid opening a large number of detail pages in a short time; on stricter sites, prefer entering from normal entry pages rather than deep-link hopping
 - Preserve complete URL, do not crop session-related parameters
+- Never use `curl` or scripts to probe protected login callbacks, signed endpoints, or CDN static assets
+- If the main page or core endpoints persistently hit 403 or a CAPTCHA challenge page, pause automatic retries and slow down—prefer asking the user to complete verification in the browser or confirm switching entry points / cooling down before continuing
 - Let the user confirm before high-risk account operations
 
 ## 8. Performance and Speed
@@ -280,7 +289,7 @@ Browser operations must execute serially. At any moment, only one AI self-create
 
 ### Batch operations to reduce command count
 
-Since every command sends a round of CDP evaluations to **all** attached tabs, the more commands you issue, the higher the chance that one unresponsive tab blocks the whole command. Prefer combining multi-step operations into a single `run-code` / `eval` execution instead of splitting them into many small commands.
+Since every command sends a round of CDP evaluations to **all** attached tabs, the more commands you issue, the higher the chance that one unresponsive tab blocks the whole command. Prefer combining **read-only probing and DOM extraction** into a single `eval` execution instead of splitting them into many small commands; however, do not bundle **interactions or navigations that trigger network requests or state changes** into zero-delay bursts—keep a natural pace and observe each result before continuing.
 
 ## 9. Environment Cleanliness
 

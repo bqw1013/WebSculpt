@@ -93,7 +93,7 @@ Evaluate whether a precipitable path was produced. What is precipitated is a **s
 
 After exclusion, if a reusable path is found, fill in the command contract in `## Assessment` of `trace.md` following the template comment guidance and audit rules, **but do not fill in `### Confirmation`**. Note: a reusable path must have a corresponding successful data record in `Tool Trace` as evidence; a contract fabricated without data samples is considered invalid.
 
-If the target platform requires login, **do not mix login steps into business capture commands**: keep business commands focused on the business task itself (returning `AUTH_REQUIRED` when not logged in), and propose separate `<domain>/auth-status`, `<domain>/login`, and `<domain>/logout` candidates when login-state management is needed. When exploring an account/password `login`, still never ask the user for passwords—verifying the login form selectors and login-state detection method is enough for a candidate, leaving actual credential submission to be tested via KeePassXC during `capture`.
+If the target platform requires login, **do not mix login steps into business capture commands**: keep business commands focused on the business task itself (returning `AUTH_REQUIRED` when not logged in), and propose separate `<domain>/auth-status`, `<domain>/login`, and `<domain>/logout` candidates when login-state management is needed. When exploring an account/password `login`, still never ask the user for passwords—verifying the login form selectors and login-state detection method is enough for a candidate, leaving actual credential submission to be tested via KeePassXC during `capture`. Align authentication command contracts with `auth-contract.md` (omit `logout` for shared primary accounts, use `--method` on multi-entry platforms, and omit `account` by default).
 
 If judged as no candidate, mark `"No candidate identified"` in Candidate.
 
@@ -140,6 +140,8 @@ Select the external tool most conducive to leaving stable evidence. If task char
 | Content depends on login state, JS rendering, multi-step interaction, or static scraping fails | Browser automation | Request user intervention for login/authorization; slow down and request confirmation for CAPTCHA |
 
 **Prohibited search evasion**: If target information depends on login state, JS rendering, or structural signals like CAPTCHA/403/429 appear, continuing to search to evade browser automation is prohibited. Only two options: switch to browser automation, or explain to the user.
+
+**Light-tool anti-bot discipline**: Probe the same site serially and never send concurrent requests; on the first 403/429, login wall, or anti-bot signal from a light tool, prefer switching to browser automation to continue rather than repeatedly hammering protected paths with `curl`/`WebFetch` (fixing obvious parameters or standard headers on ordinary public APIs is fine).
 
 After using external tools, record tools and key findings into `trace.md`'s `Tool Trace`.
 
