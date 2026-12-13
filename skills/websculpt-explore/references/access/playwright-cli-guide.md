@@ -169,7 +169,7 @@ Playwright CLI 的命令按功能分为以下类别。每个类别下通常包�
 | 交互 | `playwright-cli -s=<session> fill <target> <text>` | 输入文本 |
 | 交互 | `playwright-cli -s=<session> press <key>` | 按键 |
 | 高级 | `playwright-cli -s=<session> run-code [code]` | 执行复杂 Playwright 逻辑 |
-| 输出 | `playwright-cli -s=<session> screenshot [target]` | 截图 |
+| 感知/诊断 | `playwright-cli -s=<session> screenshot [target]` | 截屏查看页面视觉现状（供自己排障判断，非汇报物） |
 | 标签页 | `playwright-cli -s=<session> tab-new [url]` | 新建并选中属于当前 session 的 tab |
 | 标签页 | `playwright-cli -s=<session> tab-close` | 关闭当前 session 的 current tab |
 
@@ -207,7 +207,10 @@ Playwright CLI 的命令按功能分为以下类别。每个类别下通常包�
 | 数据来自 API 而非直接渲染在 DOM 中 | `requests` + `response-body` |
 | 需要多步骤交互 | `run-code` 或 snapshot + 原生命令 |
 | 页面复杂且需要快速试错 | `snapshot` + `click` / `fill` / `press` |
+| 页面状态异常、弹窗遮挡、交互无反应，或 `eval`/`snapshot` 难以判断视觉呈现 | `screenshot`（先看一眼现状再决定下一步，避免盲猜 DOM） |
 | 只需验证元素是否存在 | `eval` 或 `snapshot` |
+
+其中 `screenshot` 是供你自己使用的视觉诊断手段（配合读图能力确认弹窗、报错文案、按钮状态与遮挡），无需因此向用户汇报；结构清晰时仍优先 `eval`，只在“看一眼比猜更快”时截图，且不得将含敏感信息或二维码的截图内容或路径写入 `trace.md`。
 
 不要因为追求"记录完美"而阻塞任务交付。关键证据在执行过程中顺手记下，事后只在 Capture Assessment 中做最终取舍。
 

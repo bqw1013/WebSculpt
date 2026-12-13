@@ -169,7 +169,7 @@ The following are frequently used commands in the explore phase for quick refere
 | Interaction | `playwright-cli -s=<session> fill <target> <text>` | Enter text |
 | Interaction | `playwright-cli -s=<session> press <key>` | Press a key |
 | Advanced | `playwright-cli -s=<session> run-code [code]` | Execute complex Playwright logic |
-| Output | `playwright-cli -s=<session> screenshot [target]` | Take a screenshot |
+| Perception / Diagnosis | `playwright-cli -s=<session> screenshot [target]` | Capture the page visually for your own troubleshooting and confirmation (not a report deliverable) |
 | Tabs | `playwright-cli -s=<session> tab-new [url]` | Create and select the tab owned by this session |
 | Tabs | `playwright-cli -s=<session> tab-close` | Close the current tab of this session |
 
@@ -207,7 +207,10 @@ Choose the fastest and most stable way to complete the user's request:
 | Data comes from API rather than directly rendered in DOM | `requests` + `response-body` |
 | Requires multi-step interaction | `run-code` or snapshot + native commands |
 | Page is complex and requires rapid trial and error | `snapshot` + `click` / `fill` / `press` |
+| Page state is abnormal, blocked by modals, unresponsive after interaction, or hard to judge via `eval`/`snapshot` | `screenshot` (look at the actual page first instead of blindly guessing DOM) |
 | Only need to verify whether element exists | `eval` or `snapshot` |
+
+Here `screenshot` is a visual diagnostic tool for your own inspection (confirming modals, error messages, button states, or overlays), not a deliverable to report to the user; still prefer `eval` when structure is clear, take screenshots only when a quick look beats guessing, and never write screenshots containing sensitive data or QR codes into `trace.md`.
 
 Do not block task delivery in pursuit of "perfect recording". Key evidence is casually noted during execution; only make final decisions in the Capture Assessment afterwards.
 

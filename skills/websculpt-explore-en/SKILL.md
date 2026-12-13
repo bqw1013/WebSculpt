@@ -130,7 +130,7 @@ Commands in the WebSculpt library are verified information acquisition paths tha
 
 Browser automation is a core strength of WebSculpt, not a last-resort fallback. When structural obstacles such as JS rendering, login states, or anti-scraping measures are encountered, actively switch to browser automation instead of continuing to work around with lighter tools.
 
-Select the external tool most conducive to leaving stable evidence. If task characteristics are unclear, start with light tools; once structural signals such as CAPTCHA, login walls, content requiring interaction, 403, or 429 appear, switch to browser automation.
+Select the external tool most conducive to leaving stable evidence. When the task clearly involves authentication (exploring `auth-status`/`login`/`logout`), platform pages that depend on user login state, or strong anti-bot / client-interactive sites, start directly with browser automation and skip `curl`/`WebFetch` probing; start with light tools only when the target is likely a public static page, documentation, open API, or when task characteristics are unclear, and switch to browser automation once structural signals such as CAPTCHA, login walls, content requiring interaction, 403, or 429 appear.
 
 | Scenario | Tool | Switch Signal |
 |----------|------|---------------|
@@ -141,7 +141,7 @@ Select the external tool most conducive to leaving stable evidence. If task char
 
 **Prohibited search evasion**: If target information depends on login state, JS rendering, or structural signals like CAPTCHA/403/429 appear, continuing to search to evade browser automation is prohibited. Only two options: switch to browser automation, or explain to the user.
 
-**Light-tool anti-bot discipline**: Probe the same site serially and never send concurrent requests; on the first 403/429, login wall, or anti-bot signal from a light tool, prefer switching to browser automation to continue rather than repeatedly hammering protected paths with `curl`/`WebFetch` (fixing obvious parameters or standard headers on ordinary public APIs is fine).
+**Light-tool anti-bot discipline**: Probe the same site serially and never send concurrent requests; never use `curl`/`WebFetch` to probe login pages, authentication callbacks, or signed internal endpoints; on the first 403/429, login wall, or anti-bot signal from a light tool, prefer switching to browser automation to continue rather than repeatedly hammering protected paths (fixing obvious parameters or standard headers on ordinary public APIs is fine).
 
 After using external tools, record tools and key findings into `trace.md`'s `Tool Trace`.
 

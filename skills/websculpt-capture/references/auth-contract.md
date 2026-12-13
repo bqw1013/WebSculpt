@@ -17,7 +17,7 @@
 同一平台同时提供多种登录入口时，统一通过 `--method` 与 `--wait` 控制命令面；仅有一条入口的平台可省略 `--method`。`auth-status` 与 `logout` 不接受这两个参数。
 
 - **`--method`（`string`，可选）**：取值限定为 `password` / `sso` / `sms` / `qr` / `email`，**不设 `auto`**。不传时使用 `manifest.json` 中声明的 `default`；一次调用只走一条路径，失败**禁止**自动 fallback 到其他方式。
-- **`--wait`（`type: "boolean"`）**：保持页面并等待人工完成验证，建议在命令层显式传 `timeoutMs: 300000`（5 分钟，覆盖引擎默认 120s）。对需要人工的方式，不带 `--wait` 时只打开登录页并返回 `MANUAL_LOGIN_REQUIRED` + `loginUrl`。
+- **`--wait`（`type: "boolean"`）**：保持页面并等待人工完成验证，建议在命令层显式传 `timeoutMs: 300000`（5 分钟，覆盖引擎默认 120s）。**仅限真正需要人工输入凭据或过验证的场景**（人工输密码/2FA、验证码/滑块/人机校验、扫码、短信/邮件动态码、第三方 SSO 授权确认）；对这类方式，不带 `--wait` 时只打开登录页并返回 `MANUAL_LOGIN_REQUIRED` + `loginUrl`。
 - **凭据与错误处理**：
   - 多入口平台中，仅 `password` 依赖账密，其他方式不依赖，因此 `manifest.secrets` 应放进 `optional`，由命令按 `--method` 检查，避免非账密方式受密码库校验阻断。
   - `--method password` 缺凭据时由命令抛 `AUTH_REQUIRED`（不主动抛运行时错误 `SECRET_NOT_FOUND`），错误消息须包含 `supported methods: ...` 与可直接重试的命令示例。
@@ -39,7 +39,7 @@
 
 - **表单与登出交互**：操作真实可见 UI——填表前先清空字段（防密码管理器自动填充）、将 `username` 视作不透明标识符、点击页面真实提交按钮（保留隐藏 CSRF）且不主动勾选 remember me；登出优先点击可见菜单项或从页面读取实时 `href`（不硬编码或拼接带会话 token 的 URL，也不写入日志或错误消息）；交互触发 POST 跳转时容忍导航中断，以最终状态复核为准。
 - **轻度拟人化**：账密填写与站点内登录/登出点击可加入轻度拟人化（总新增延迟控制在 2 秒内，适当随机停顿、移动鼠标、逐字输入），像真实用户即可；**严禁触碰第三方 SSO 授权页，也不在 `--wait` 人工路径下做任何自动鼠标/输入操作**。
-- **风控与中间页**：风控元素存在不等于生效，以可见性和提交后状态为准；遇验证码/滑块/Cloudflare 即转 `MANUAL_LOGIN_REQUIRED`，不重试、不绕过。`--wait` 轮询期间须容忍跨域/回调/拦截中间页（`checkAuthStatus` 返回 `null` 继续等待，不误判 `DRIFT_DETECTED`），并在文档中提示用户在 daemon 打开的同一页面完成操作。
+- **风控、弹窗与中间页**：风控元素存在不等于生效，以可见性和提交后状态为准；遇验证码/滑块/Cloudflare 即转 `MANUAL_LOGIN_REQUIRED`，不重试、不绕过。Cookie 同意条、引导/公告或可恢复的普通提示框、协议勾选、切换登录方式 Tab 等**常规 UI 交互应由代码自行处理**，不要当作人工介入轻易抛 `MANUAL_LOGIN_REQUIRED` 或拉起 `--wait`；表单校验错误、未知报错弹窗等非人工验证类失败应按实情抛 `EXEC_FAILED` / `DRIFT_DETECTED`（附页面提示文本）。`--wait` 轮询期间须容忍跨域/回调/拦截中间页（`checkAuthStatus` 返回 `null` 继续等待，不误判 `DRIFT_DETECTED`），并在文档中提示用户在 daemon 打开的同一页面完成操作。
 
 以下给出常见认证命令骨架，其中 `checkAuthStatus` 为复用该平台 `auth-status` 逻辑的内部辅助函数（写在 `command.js` 内，不要跨命令 import `auth-status`）；SSO `login` 流程较直接，按前文契约组合即可。
 
