@@ -5,19 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.3] - 2026-12-17
 
 ### Added
 
-- Promoted `devto` (9 commands) and `wikipedia` (12 commands) from user commands to builtin commands; the builtin library now covers **26 platforms / 185 commands**. README.md and README_zh.md platform tables updated accordingly.
+- Authentication and credential support: manual login session lifecycle (`login --wait` with cooperative cancel), KeePassXC credential auto-login, credential declarations across CLI surfaces, and execution-scoped credential redaction.
+- `websculpt secret` config commands (`show` / `set` / `clear`) with atomic config writes and cross-platform `keepassxc-cli` detection.
+- `websculpt-secret` skill (zh/en) plus auth references wired into the other built-in skills.
 
 ### Changed
 
+- `auth clearDomainStorage` leaves cookies untouched by default.
+- Command import writes are failure-safe: commands are staged in a work directory and committed by rename, with backup/restore on overwrite.
 - Docs site now builds with VitePress (Node) instead of MkDocs (Python/uv): `npm run docs:dev` / `docs:build` / `docs:preview` replace the old `docs:serve`; site configuration lives in `docs/.vitepress/`.
+- Test suite runtime optimized via layer migration and built-artifact e2e tests.
 
 ### Removed
 
 - `mkdocs.yml`, `pyproject.toml`, and `docs/stylesheets/`; the Python docs toolchain is no longer required.
+
+## [0.4.2] - 2026-10-22
+
+### Added
+
+- Promoted `devto` (9 commands) and `wikipedia` (12 commands) from user commands to builtin commands; the builtin library now covers **26 platforms / 185 commands**. README.md and README_zh.md platform tables updated accordingly.
+- `finishedAt` timestamp added to command execution metadata, shared with the `log.jsonl` entry time.
+- MkDocs Material docs site with zh/en i18n, plus generated SVG diagrams.
+
+### Changed
+
+- Skills docs remove the repair circuit breaker, enforce serial browser execution, and adopt the closed error-code standard.
+
+## [0.4.1] - 2026-08-31
+
+### Fixed
+
+- Daemon browser attach now connects to the fixed local CDP endpoint.
+- Build sets executable permission on the CLI entry after `tsc`.
 
 ## [0.4.0] - 2026-08-24
 
