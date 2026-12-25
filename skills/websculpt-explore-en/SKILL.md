@@ -66,7 +66,9 @@ websculpt command show <domain> <action> --include-readme
 
 ### Step 2: Create Workspace and Record Library Check
 
-When external tools (WebSearch, WebFetch, curl, or browser automation) are needed, create a workspace:
+First branch by whether the path may be worth capturing:
+- **One-off verification**: When you only need to verify primary-source content with no intent to capture a reusable command, after confirming no library command covers it, go directly to "Tool Selection" to inspect the original page and deliver — no exploration workspace or `assess` is required. When hitting JS rendering, login requirements, or missing static content, read `references/access/playwright-cli-guide.md` first and switch to `@playwright/cli` rather than falling back to search summaries.
+- **New platform exploration or potentially reusable path**: When external tools (WebSearch, WebFetch, curl, or browser automation) are needed, create a workspace:
 
 ```bash
 websculpt explore new <name> --intent "<goal description>"
@@ -124,7 +126,7 @@ Calling any tool or executing any `capture` subcommand is prohibited in the repl
 
 ### Prioritize Reusing Existing Commands
 
-Commands in the WebSculpt library are verified information acquisition paths that usually provide high-quality structured output and significantly save tokens. Before invoking any external tool, you must prioritize attempting to reuse existing commands; do not abandon reuse due to a single parameter mistake.
+Commands in the WebSculpt library are verified information acquisition paths that usually provide high-quality structured output and significantly save tokens. Before invoking any external tool, you must prioritize attempting to reuse existing commands; do not abandon reuse due to a single parameter mistake, unfamiliar format, or browser prerequisites, and do not substitute search engine `site:` queries for existing commands.
 
 ### No Reusable Commands: Select External Tools
 
@@ -134,7 +136,7 @@ Select the external tool most conducive to leaving stable evidence. When the tas
 
 | Scenario | Tool | Switch Signal |
 |----------|------|---------------|
-| Need to discover information sources or compare candidates | WebSearch | After finding an authoritative source, switch to WebFetch, curl, or browser to verify primary content. **Note**: Search results can only locate sources; **direct precipitation is strictly prohibited**. If only search snippets were verified without reading primary content via WebFetch/curl/browser, **directly judge as no candidate**. |
+| Need to discover information sources or compare candidates | WebSearch | After finding an authoritative source, switch to WebFetch, curl, or browser to verify primary content. **Note**: Search results can only locate sources, cannot substitute for primary-source verification, and **direct precipitation is strictly prohibited**. If only search snippets were verified without reading primary content via WebFetch/curl/browser, **directly judge as no candidate**. |
 | URL known, need page body, document, or rendered content | WebFetch | Switch to curl or browser when body missing, JS rendering, login wall, 403/429 |
 | URL known, need raw HTTP response, headers, raw HTML | curl | Switch to browser when HTML lacks key data or embedded scripts require interactive verification |
 | Content depends on login state, JS rendering, multi-step interaction, or static scraping fails | Browser automation | Request user intervention for login/authorization; slow down and request confirmation for CAPTCHA |
