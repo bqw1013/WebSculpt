@@ -3,7 +3,7 @@ import { RESERVED_DOMAINS } from "../../engine/contract.js";
 import { renderOutput } from "../../output/index.js";
 import type { MetaCommandError, ValidationErrorResult } from "../../output/types.js";
 import { isLoadError, loadCommandSource } from "../lib/command-source-loader.js";
-import { validateCommandSource } from "../lib/command-validation.js";
+import { validateCommandSource } from "../lib/validation/index.js";
 import { type CommandValidateResult, renderValidationResult } from "./render.js";
 
 /**

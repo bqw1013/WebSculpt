@@ -14,7 +14,7 @@ vi.mock("../../../../src/cli/meta/lib/command-source-loader.js", () => ({
 	loadCommandSource: vi.fn(),
 }));
 
-vi.mock("../../../../src/cli/meta/lib/command-validation.js", () => ({
+vi.mock("../../../../src/cli/meta/lib/validation/index.js", () => ({
 	validateCommandSource: vi.fn(),
 }));
 
@@ -28,14 +28,14 @@ vi.mock("../../../../src/cli/meta/lib/command-installation.js", async (importOri
 });
 
 import { rebuildIndex } from "../../../../src/cli/engine/command-discovery/index-persistence.js";
-import { handleCommandImport } from "../../../../src/cli/meta/command/import.js";
+import { handleCommandImport } from "../../../../src/cli/meta/command/import-service.js";
 import {
 	CommandInstallationError,
 	installCommand,
 	planCommandInstallation,
 } from "../../../../src/cli/meta/lib/command-installation.js";
 import { isLoadError, loadCommandSource } from "../../../../src/cli/meta/lib/command-source-loader.js";
-import { validateCommandSource } from "../../../../src/cli/meta/lib/command-validation.js";
+import { validateCommandSource } from "../../../../src/cli/meta/lib/validation/index.js";
 import { USER_COMMANDS_DIR } from "../../../../src/infra/paths.js";
 
 const packageDirs: string[] = [];

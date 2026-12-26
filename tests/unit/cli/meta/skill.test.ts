@@ -9,7 +9,7 @@ import {
 	resolveSingleSkillSource,
 	resolveSkillSource,
 	resolveSkillSources,
-} from "../../../../src/cli/meta/skill.js";
+} from "../../../../src/cli/meta/skill/service.js";
 
 const MOCK_HOME = "/mock/home";
 const MOCK_CWD = "/mock/project";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateCommandSource } from "../../../../src/cli/meta/lib/command-validation.js";
+import { validateCommandSource } from "../../../../src/cli/meta/lib/validation/index.js";
 
 function makeInput(overrides: Record<string, unknown> = {}) {
 	const manifest: Record<string, unknown> = {

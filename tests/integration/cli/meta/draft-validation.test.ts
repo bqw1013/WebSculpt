@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { handleCommandDraft } from "../../../../src/cli/meta/command/draft.js";
-import { validateCommandSource } from "../../../../src/cli/meta/lib/command-validation.js";
+import { validateCommandSource } from "../../../../src/cli/meta/lib/validation/index.js";
 
 async function readDraftFile(dir: string, fileName: string): Promise<string> {
 	return await readFile(join(dir, fileName), "utf-8");

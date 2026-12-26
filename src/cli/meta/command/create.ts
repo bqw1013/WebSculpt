@@ -10,7 +10,7 @@ import { renderOutput } from "../../output/index.js";
 import type { MetaCommandError, ValidationErrorResult } from "../../output/types.js";
 import { normalizeRuntime, resolveEntryFile } from "../../runtime/index.js";
 import { isLoadError, loadCommandSource } from "../lib/command-source-loader.js";
-import { validateCommandSource } from "../lib/command-validation.js";
+import { validateCommandSource } from "../lib/validation/index.js";
 import { type CommandCreateResult, renderCreateResult } from "./render.js";
 
 /** Options for installing a command source into the command library. */

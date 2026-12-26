@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isLoadError, loadCommandSource } from "../../../../src/cli/meta/lib/command-source-loader.js";
-import { validateCommandSource } from "../../../../src/cli/meta/lib/command-validation.js";
+import { validateCommandSource } from "../../../../src/cli/meta/lib/validation/index.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const BUILTIN_DIR = join(REPO_ROOT, "src", "cli", "builtin");

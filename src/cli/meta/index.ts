@@ -6,7 +6,7 @@ import { registerDaemonMeta } from "./daemon.js";
 import { registerExploreMeta } from "./explore/index.js";
 import { registerScopeMeta } from "./scope/index.js";
 import { registerSecretMeta } from "./secret/index.js";
-import { registerSkillMeta } from "./skill.js";
+import { registerSkillMeta } from "./skill/index.js";
 
 /** Set of all meta command names registered by this module. */
 export const META_COMMAND_NAMES = new Set([

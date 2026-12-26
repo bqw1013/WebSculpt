@@ -2,7 +2,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { discoverCommandsFromDir, importCommandPackage } from "../../../../../src/cli/meta/command/import.js";
+import { discoverCommandsFromDir, importCommandPackage } from "../../../../../src/cli/meta/command/import-service.js";
 import type { ImportEntry } from "../../../../../src/cli/meta/command/render.js";
 import {
 	COMPLETE_CONTEXT,

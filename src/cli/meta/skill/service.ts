@@ -2,23 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Command } from "commander";
-import { renderOutput } from "../output/index.js";
-import type { MetaCommandError, OutputFormat } from "../output/types.js";
-import { getFormat } from "./shared.js";
-import {
-	renderSkillResults,
-	renderSkillStatus,
-	type SkillInstallResult,
-	type SkillStatusResult,
-	type SkillUninstallResult,
-} from "./skill/render.js";
+import type { MetaCommandError } from "../../output/types.js";
+import type { SkillInstallResult, SkillStatusResult, SkillUninstallResult } from "./render.js";
 
 const AGENTS = ["claude", "codex", "agents", "workbuddy"] as const;
 type Agent = (typeof AGENTS)[number];
 
 function isAgent(value: string): value is Agent {
-	return (AGENTS as readonly string[]).includes(value);
+	return AGENTS.some((agent) => agent === value);
 }
 
 function getAgentRootDir(scope: "local" | "global", agent: Agent): string {
@@ -32,7 +23,8 @@ function getAgentSkillDir(scope: "local" | "global", agent: Agent, skillName: st
 
 function getSkillsDir(): string | null {
 	const currentDir = path.dirname(fileURLToPath(import.meta.url));
-	const packageSkillsDir = path.resolve(currentDir, "..", "..", "..", "skills");
+	// This module lives at <root>/src/cli/meta/skill or <root>/dist/cli/meta/skill.
+	const packageSkillsDir = path.resolve(currentDir, "..", "..", "..", "..", "skills");
 	if (fs.existsSync(packageSkillsDir)) {
 		return packageSkillsDir;
 	}
@@ -117,13 +109,13 @@ export function resolveSkillSource(from?: string, lang?: string): string {
 	}
 
 	// Default to English, resolve the first available skill for backward compatibility
-	const sources = resolveSkillSources(lang);
-	if (sources.length === 0) {
+	const [firstSource] = resolveSkillSources(lang);
+	if (!firstSource) {
 		throw Object.assign(new Error("Built-in skill source not found. Use --from to specify the skill source path."), {
 			code: "SKILL_SOURCE_NOT_FOUND",
 		});
 	}
-	return sources[0] as string;
+	return firstSource;
 }
 
 function parseAgents(filter?: string): Agent[] {
@@ -160,7 +152,7 @@ function getBuiltInSkillNames(): string[] {
 				.map((e) => getBaseSkillName(e.name));
 			return [...new Set(names)];
 		} catch {
-			// fall through
+			// Fall back to the built-in skill list when the skills directory cannot be read.
 		}
 	}
 	return ["websculpt-explore", "websculpt-capture", "websculpt-library", "websculpt-maintain", "websculpt-secret"];
@@ -231,7 +223,7 @@ export function handleSkillInstall(options: {
 
 		return { success: true, results };
 	} catch (err: unknown) {
-		if (err instanceof Error && "code" in err && (err as Record<string, unknown>).code === "SKILL_SOURCE_NOT_FOUND") {
+		if (err instanceof Error && "code" in err && err.code === "SKILL_SOURCE_NOT_FOUND") {
 			return {
 				success: false,
 				error: { code: "SKILL_SOURCE_NOT_FOUND", message: err.message },
@@ -261,7 +253,6 @@ export function handleSkillUninstall(options: {
 			const agentSkillsDir = path.join(getAgentRootDir(scope, agent), "skills");
 
 			if (!fs.existsSync(agentSkillsDir)) {
-				// No skills directory at all
 				if (options.name) {
 					const skillName = `websculpt-${options.name}`;
 					results.push({ agent, skill: skillName, status: "not_found" });
@@ -337,49 +328,4 @@ export function handleSkillStatus(): SkillStatusResult {
 	}
 
 	return { success: true, lines };
-}
-
-/** Registers skill sub-commands on the given program. */
-export function registerSkillMeta(program: Command): void {
-	const format = (): OutputFormat => getFormat(program);
-	const skill = program.command("skill").description("Install strategy docs to AI agent directories");
-
-	skill
-		.command("install")
-		.description("Install WebSculpt skills to agent directories")
-		.argument("[name]", "Skill name to install (e.g., capture, explore)")
-		.option("-g, --global", "Install to global agent directories")
-		.option("-a, --agents <agents>", "Target specific agents (claude,codex,agents,workbuddy,all)")
-		.option("--from <path>", "Explicit skill source path")
-		.option("--lang <lang>", "Language: en (default) or zh")
-		.option("--force", "Replace existing installation")
-		.action(
-			async (
-				name: string | undefined,
-				options: { global?: boolean; agents?: string; from?: string; force?: boolean; lang?: string },
-			) => {
-				renderOutput(handleSkillInstall({ ...options, name }), format(), renderSkillResults);
-			},
-		);
-
-	skill
-		.command("uninstall")
-		.description("Uninstall WebSculpt skills from agent directories")
-		.argument("[name]", "Skill name to uninstall (e.g., capture, explore)")
-		.option("-g, --global", "Uninstall from global agent directories")
-		.option("-a, --agents <agents>", "Target specific agents")
-		.action(async (name: string | undefined, options: { global?: boolean; agents?: string }) => {
-			const result = handleSkillUninstall({ ...options, name });
-			renderOutput(result, format(), renderSkillResults);
-			if (result.success && result.results.every((r) => r.status === "not_found")) {
-				process.exitCode = 1;
-			}
-		});
-
-	skill
-		.command("status")
-		.description("Show skill installation status")
-		.action(async () => {
-			renderOutput(handleSkillStatus(), format(), renderSkillStatus);
-		});
 }
