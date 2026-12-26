@@ -255,7 +255,7 @@ daemon 通过 handler 的可选第 4 参数 `ctx` 提供运行时认证工具（
 | 错误码 | 场景 |
 |--------|------|
 | `DAEMON_START_FAILED` | daemon 启动失败 |
-| `DAEMON_UNREACHABLE` | daemon 已启动但无法连接 |
+| `DAEMON_UNREACHABLE` | daemon 已启动，但健康检查无法连接或返回的 health 响应结构无效 |
 | `SOCKET_TIMEOUT` | 客户端 socket 通信兜底超时（25 分钟，长于 daemon 执行预算；同域排队时间计入其中） |
 
 ---

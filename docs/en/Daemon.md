@@ -255,7 +255,7 @@ After accumulating 2000 command executions, the daemon is marked as `restartPend
 | Error Code | Scenario |
 |------------|----------|
 | `DAEMON_START_FAILED` | Daemon failed to start |
-| `DAEMON_UNREACHABLE` | Daemon is started but unreachable |
+| `DAEMON_UNREACHABLE` | Daemon is started, but the health check cannot connect or the health response has an invalid structure |
 | `SOCKET_TIMEOUT` | Client socket communication fallback timeout (25 minutes, longer than the daemon execution budget; same-domain queue wait counts against it) |
 
 ---

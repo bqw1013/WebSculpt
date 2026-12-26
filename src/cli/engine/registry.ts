@@ -13,7 +13,7 @@ import { getBuiltinCommandsDir } from "./paths.js";
 /** Options for loading the registry from a specific index file and command roots. */
 export type LoadRegistryOptions = RegistryIndexOptions;
 
-/** Read-only view of one isolated command registry instance. */
+/** An isolated command registry instance. */
 export interface CommandRegistry {
 	/** Returns a copy of all resolved commands, evicting entries missing on disk. */
 	listAll(): ResolvedCommand[];
@@ -96,7 +96,7 @@ export async function createCommandRegistry(options: LoadRegistryOptions = {}): 
 	const instanceOptions: LoadRegistryOptions = { ...options };
 	let commands = await loadRegistryCommands(instanceOptions);
 
-	/** Rewrites the index after a lazy eviction; a failed rewrite is recovered on next startup. */
+	/** Rewrites the index after a lazy eviction; a failed rewrite leaves it stale until a later rebuild. */
 	function rebuildIndexAfterEviction(): void {
 		rebuildIndex(instanceOptions).catch(() => {});
 	}

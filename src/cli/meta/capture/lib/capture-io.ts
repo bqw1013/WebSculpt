@@ -73,8 +73,9 @@ export async function writeCaptureYaml(filePath: string, metadata: CaptureYaml):
 }
 
 /**
- * Reads and validates a validation.json record from disk.
- * Returns undefined when the file is missing; rethrows all other errors.
+ * Reads and validates a validation.json record.
+ * Returns undefined when the file is missing or does not match the validation
+ * record shape; rethrows read and JSON parse errors.
  */
 export async function readValidationRecord(workspacePath: string): Promise<ValidationRecord | undefined> {
 	try {

@@ -16,7 +16,7 @@ import { type CommandExportResult, renderExportResult } from "./render.js";
  * - `<domain>/<action>` → the single resolved command.
  * - Mixed identifiers → union of all matches.
  *
- * @param identifiers - Domain, action, or domain/action identifiers to match
+ * @param identifiers - Domain or domain/action identifiers to match
  * @param all - Resolved commands available for export
  */
 function resolveExportCommands(identifiers: string[], all: ResolvedCommand[]): ResolvedCommand[] {
@@ -81,7 +81,7 @@ export interface ExportCommandPackageOptions {
 /**
  * Writes a portable export package for the given commands.
  *
- * @param identifiers - Domain, action, or domain/action identifiers to export
+ * @param identifiers - Domain or domain/action identifiers to export
  * @param options - Target directory and overwrite behavior
  * @param allCommands - Resolved command library used to match identifiers
  */
@@ -194,7 +194,7 @@ export async function exportCommandPackage(
  *   <toDir>/commands/<domain>/<action>/ — per-command assets
  *
  * @param registry - Command registry supplying the resolved command library
- * @param identifiers - Domain, action, or domain/action identifiers to export
+ * @param identifiers - Domain or domain/action identifiers to export
  * @param options - Target directory and overwrite behavior
  */
 export async function handleCommandExport(

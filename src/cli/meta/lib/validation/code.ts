@@ -176,7 +176,7 @@ function validateCodeContract(manifest: Record<string, unknown>, code: string, d
 		}
 	}
 
-	// Parameter consistency check (warning level).
+	// Undeclared parameter references are errors.
 	const parameters = manifest.parameters;
 	const declaredNames = new Set<string>();
 	if (Array.isArray(parameters)) {

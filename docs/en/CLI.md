@@ -152,7 +152,7 @@ JSON mode returns the complete `limits` object, including the 500/800/1200 MB me
 **Key behaviors**
 
 - Returns error `DAEMON_NOT_RUNNING` when the daemon is not running
-- Returns error `DAEMON_UNREACHABLE` when the daemon is running but the health endpoint is unreachable
+- Returns error `DAEMON_UNREACHABLE` when the daemon is running but the health endpoint is unreachable or its health response has an invalid structure
 
 ---
 

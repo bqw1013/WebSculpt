@@ -18,7 +18,7 @@ import { loadCommandModule } from "./module-loader.js";
 
 const COMMAND_TIMEOUT_MS = process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS
 	? Number(process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS)
-	: 20 * 60 * 1000; // 20 minutes
+	: 20 * 60 * 1000;
 
 /** Dependencies and optional overrides for command execution. */
 export interface ExecuteCommandOptions {
@@ -46,11 +46,11 @@ function toJsonCompatible(value: unknown): unknown {
 }
 
 /**
- * Dynamically imports a command module and executes its default export
- * inside a browser page. This preserves the user's login state, cookies, and
- * storage from the existing Chrome session connected over CDP. ESM module
- * cache is managed by file modification time: unchanged files reuse the cached
- * module, modified files trigger a reload.
+ * Dynamically imports a command module and calls its default export with an
+ * attached browser page. This lets the command drive the existing Chrome
+ * session connected over CDP, preserving its login state, cookies, and storage.
+ * ESM module cache is managed by file modification time: unchanged files reuse
+ * the cached module, modified files trigger a reload.
  *
  * One deadline, started at dequeue, bounds browser attachment, page
  * acquisition, module loading, the handler, and cleanup. Results and errors

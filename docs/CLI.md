@@ -152,7 +152,7 @@ JSON 模式返回完整的 `limits` 对象，包括 500/800/1200 MB 内存阈值
 **关键行为**
 
 - daemon 未运行时报错 `DAEMON_NOT_RUNNING`
-- daemon 在运行但健康端点不可达时报错 `DAEMON_UNREACHABLE`
+- daemon 在运行但健康端点不可达，或返回的 health 响应结构无效时报错 `DAEMON_UNREACHABLE`
 
 ---
 

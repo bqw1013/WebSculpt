@@ -72,11 +72,8 @@ async function main(): Promise<void> {
 	process.on("SIGTERM", () => void shutdown.shutdown("signal"));
 	process.on("SIGINT", () => void shutdown.shutdown("signal"));
 
-	// Uncaught exceptions are logged and the daemon keeps running instead of
-	// crashing the shared process. A single request-level error — including a
-	// command bug that leaks an unhandled exception — must not take down every
-	// concurrent session. The browser page pool can be rebuilt and the error is
-	// observable via daemon.log.
+	// Log uncaught exceptions and unhandled rejections without terminating the
+	// daemon; one request's stray failure must not sever every concurrent session.
 	process.on("uncaughtException", (err) => {
 		console.error("Uncaught exception:", err);
 		logEvent("ERROR", "daemon_uncaught_exception", {
@@ -85,12 +82,6 @@ async function main(): Promise<void> {
 		});
 	});
 
-	// Unhandled rejections are logged and the daemon keeps running instead of
-	// crashing. Node's default (throw mode) would crash the process; this
-	// handler deliberately overrides it because the previous
-	// graceful-shutdown-on-any-rejection let one command's fire-and-forget
-	// promise (e.g. a stray page.waitForResponse that was never awaited) kill
-	// the whole daemon and sever every concurrent browser session.
 	process.on("unhandledRejection", (reason) => {
 		console.error("Unhandled rejection:", reason);
 		logEvent("ERROR", "daemon_unhandled_rejection", {

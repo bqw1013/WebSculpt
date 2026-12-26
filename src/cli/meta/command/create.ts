@@ -199,7 +199,7 @@ export async function handleCommandCreate(
 	try {
 		await rebuildIndex();
 	} catch {
-		// Silent failure: next startup will rebuild the index.
+		// Silent failure: the index may remain stale until a later rebuild.
 	}
 
 	return result;

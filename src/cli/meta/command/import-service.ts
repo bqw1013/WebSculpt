@@ -244,7 +244,7 @@ async function rebuildIndexBestEffort(): Promise<void> {
 	try {
 		await rebuildIndex();
 	} catch {
-		// Silent failure: next startup will rebuild the index.
+		// Silent failure: the index may remain stale until a later rebuild.
 	}
 }
 
@@ -287,9 +287,7 @@ export async function importCommandPackage(options: ImportCommandPackageOptions)
 		try {
 			await access(packageCommandsDir);
 			hasCommandsDir = true;
-		} catch {
-			// Missing
-		}
+		} catch {}
 
 		if (!hasCommandsDir) {
 			return {

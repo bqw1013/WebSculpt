@@ -19,6 +19,7 @@ function collectOption(value: string, previous: string[]): string[] {
 	return previous.concat([value]);
 }
 
+/** Options for generating a command skeleton directory. */
 export interface DraftOptions {
 	runtime?: string;
 	to?: string;
@@ -84,7 +85,6 @@ export async function handleCommandDraft(
 
 		const draftDir = options.to ? resolve(options.to) : resolve(".websculpt-drafts", `${domain}-${action}`);
 
-		// Check if directory already exists
 		try {
 			await access(draftDir, constants.F_OK);
 			if (!options.force) {
@@ -107,7 +107,6 @@ export async function handleCommandDraft(
 
 		await mkdir(draftDir, { recursive: true });
 
-		// Parse parameters
 		const rawParams = options.param ?? [];
 		const parsedParams: ParsedParam[] = rawParams.map(parseParamSpec);
 		const parameters: CommandParameter[] = parsedParams.map((p) => ({
@@ -125,7 +124,6 @@ export async function handleCommandDraft(
 			authRequired: "unknown",
 		};
 
-		// Generate files
 		const entryFile = resolveEntryFile(runtime);
 		const commandCode = generateCommandTemplate(runtime, parsedParams);
 		const readme = generateReadmeTemplate(domain, action, runtime);
