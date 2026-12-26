@@ -1,14 +1,5 @@
 import type { Command } from "commander";
-import type { OutputFormat } from "../output.js";
-
-/** Root directory for all project-local WebSculpt workspace data. */
-export const WORKSPACE_ROOT = ".websculpt";
-
-/** Subdirectory for explore workspaces. */
-export const EXPLORE_DIR = "explores";
-
-/** Subdirectory for capture workspaces. */
-export const CAPTURE_DIR = "captures";
+import type { OutputFormat } from "../output/types.js";
 
 /**
  * Retrieves the output format from the program's parsed options.

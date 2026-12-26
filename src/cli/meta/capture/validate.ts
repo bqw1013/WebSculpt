@@ -1,8 +1,9 @@
 import { access, constants } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
-import type { CommandValidateResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError, ValidationErrorResult } from "../../output/types.js";
+import { type CommandValidateResult, renderValidationResult } from "../command/render.js";
 import { handleCommandValidate } from "../command/validate.js";
 import { computeCaptureDraftFingerprint, inspectCaptureDraftManifest } from "./lib/capture-draft.js";
 import {
@@ -20,7 +21,10 @@ import {
  *
  * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleCaptureValidate(name: string, baseDir = process.cwd()): Promise<MetaCommandResult> {
+export async function handleCaptureValidate(
+	name: string,
+	baseDir = process.cwd(),
+): Promise<CommandValidateResult | ValidationErrorResult | MetaCommandError> {
 	const workspacePath = getCaptureWorkspacePath(name, baseDir);
 	try {
 		await access(join(workspacePath, "capture.yaml"), constants.F_OK);
@@ -38,7 +42,7 @@ export async function handleCaptureValidate(name: string, baseDir = process.cwd(
 	const draftPath = getCaptureDraftPath(name, baseDir);
 	const result = await handleCommandValidate(draftPath, captureYaml.domain, captureYaml.action);
 	const manifestInspection = await inspectCaptureDraftManifest(draftPath, captureYaml);
-	const finalResult: MetaCommandResult =
+	const finalResult: CommandValidateResult | ValidationErrorResult | MetaCommandError =
 		result.success && manifestInspection.mismatch !== undefined
 			? {
 					success: false,
@@ -57,7 +61,7 @@ export async function handleCaptureValidate(name: string, baseDir = process.cwd(
 			: result;
 
 	if (finalResult.success) {
-		(finalResult as CommandValidateResult).message = "Next: capture finalize";
+		finalResult.message = "Next: capture finalize";
 	}
 
 	// Persist validation result so capture status can reference it.
@@ -66,10 +70,10 @@ export async function handleCaptureValidate(name: string, baseDir = process.cwd(
 		draftFingerprint: await computeCaptureDraftFingerprint(name, captureYaml, baseDir),
 		timestamp: new Date().toISOString(),
 		...(finalResult.success
-			? { warnings: "warnings" in finalResult ? finalResult.warnings : undefined }
+			? { warnings: finalResult.warnings }
 			: {
 					errors:
-						"error" in finalResult && "details" in finalResult.error && Array.isArray(finalResult.error.details)
+						"details" in finalResult.error && Array.isArray(finalResult.error.details)
 							? finalResult.error.details
 							: undefined,
 				}),
@@ -86,6 +90,6 @@ export function registerCaptureValidate(group: Command, format: () => "human" | 
 		.command("validate <name>")
 		.description("Validate the draft command in a capture workspace")
 		.action(async (name: string) => {
-			renderOutput(await handleCaptureValidate(name), format());
+			renderOutput(await handleCaptureValidate(name), format(), renderValidationResult);
 		});
 }

@@ -2,8 +2,8 @@ import type { Command } from "commander";
 import type { ResolvedCommand } from "../../engine/contract.js";
 import { listAllCommands } from "../../engine/registry.js";
 import { listScopedCommands } from "../../engine/scope.js";
-import type { CommandListResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import { type CommandListResult, renderListResult } from "./render.js";
 
 /**
  * Normalizes visible commands into the `command list` result, applying an exact
@@ -33,7 +33,7 @@ export function buildCommandListResult(commands: ResolvedCommand[], domain?: str
  * nearest active scope filters the command set first; an exact `domain` filter
  * is applied after scope selection.
  */
-export function handleCommandList(all = false, cwd = process.cwd(), domain?: string): MetaCommandResult {
+export function handleCommandList(all = false, cwd = process.cwd(), domain?: string): CommandListResult {
 	return buildCommandListResult(all ? listAllCommands() : listScopedCommands(cwd), domain);
 }
 
@@ -44,6 +44,6 @@ export function registerList(group: Command, format: () => "human" | "json"): vo
 		.description("List extension commands (scoped by default)")
 		.option("--all", "Show all commands, bypassing scope filtering")
 		.action(async (domain: string | undefined, options: { all?: boolean }) => {
-			renderOutput(handleCommandList(options.all ?? false, process.cwd(), domain), format());
+			renderOutput(handleCommandList(options.all ?? false, process.cwd(), domain), format(), renderListResult);
 		});
 }

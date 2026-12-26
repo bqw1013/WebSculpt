@@ -5,8 +5,7 @@ import { effectiveParameterType } from "../types/index.js";
 import type { ResolvedCommand } from "./engine/contract.js";
 import { executeCommand } from "./engine/execution/orchestrator.js";
 import { listScopedCommands } from "./engine/scope.js";
-import { printJson } from "./output/formatters.js";
-import { formatSecretDeclarationLines } from "./output/renderers/secret.js";
+import { formatSecretDeclarationLines, printJson } from "./output/formatters.js";
 import { RUNTIME_SYSTEM_PREREQUISITES } from "./runtime/index.js";
 
 /** Groups resolved commands by their manifest domain. */

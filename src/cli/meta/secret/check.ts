@@ -8,16 +8,16 @@ import {
 import type { SecretField, ValidationDetail } from "../../../types/index.js";
 import type { ResolvedCommand } from "../../engine/contract.js";
 import { listAllCommands } from "../../engine/registry.js";
-import type {
-	MetaCommandResult,
-	OutputFormat,
-	SecretCheckEntry,
-	SecretCheckFailure,
-	SecretCheckSuccess,
-	ValidationErrorResult,
-} from "../../output/types.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { OutputFormat, ValidationErrorResult } from "../../output/types.js";
 import { normalizeRuntime } from "../../runtime/index.js";
+import {
+	renderSecretCheckFailureOutcome,
+	renderSecretCheckSuccess,
+	type SecretCheckEntry,
+	type SecretCheckFailure,
+	type SecretCheckSuccess,
+} from "./render.js";
 import { orderSecretFields, secretFailureResult } from "./shared.js";
 
 /** Required fields per domain plus any declaration validation failures. */
@@ -162,7 +162,7 @@ function toCheckResult(results: DomainCheckResult[]): SecretCheckSuccess | Secre
 export async function handleSecretCheck(
 	domain?: string,
 	options: CreateSecretsServiceOptions = {},
-): Promise<MetaCommandResult> {
+): Promise<SecretCheckSuccess | SecretCheckFailure | ValidationErrorResult> {
 	let service: Awaited<ReturnType<typeof createSecretsService>>;
 	try {
 		service = await createSecretsService(options);
@@ -188,6 +188,11 @@ export function registerSecretCheck(group: Command, format: () => OutputFormat):
 		.command("check [domain]")
 		.description("Verify KeePassXC credentials and required records")
 		.action(async (domain: string | undefined) => {
-			renderOutput(await handleSecretCheck(domain), format());
+			renderOutput<SecretCheckSuccess, SecretCheckFailure | ValidationErrorResult>(
+				await handleSecretCheck(domain),
+				format(),
+				renderSecretCheckSuccess,
+				renderSecretCheckFailureOutcome,
+			);
 		});
 }

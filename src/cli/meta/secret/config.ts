@@ -4,13 +4,16 @@ import { clearSecretsConfig, writeSecretsConfig } from "../../../infra/secrets/c
 import { detectKeepassxcExecutable } from "../../../infra/secrets/detect.js";
 import { createKeepassxcBackend } from "../../../infra/secrets/keepassxc.js";
 import type { KeepassxcSecretsConfig, SecretsBackend } from "../../../infra/secrets/types.js";
-import type {
-	MetaCommandResult,
-	OutputFormat,
-	SecretConfigClearResult,
-	SecretConfigSetResult,
-} from "../../output/types.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError, OutputFormat } from "../../output/types.js";
+import {
+	renderSecretConfigClear,
+	renderSecretConfigSet,
+	renderSecretConfigShow,
+	type SecretConfigClearResult,
+	type SecretConfigSetResult,
+	type SecretConfigShowResult,
+} from "./render.js";
 import { secretFailureResult } from "./shared.js";
 
 /**
@@ -33,7 +36,9 @@ export interface SecretConfigOptions {
  * state; an invalid document or invalid secrets structure fails instead of
  * being silently treated as unconfigured.
  */
-export async function handleSecretConfigShow(options: SecretConfigOptions = {}): Promise<MetaCommandResult> {
+export async function handleSecretConfigShow(
+	options: SecretConfigOptions = {},
+): Promise<SecretConfigShowResult | MetaCommandError> {
 	try {
 		const config = await readSecretsConfig(options.configPath);
 		if (config === null) {
@@ -64,7 +69,7 @@ export interface SecretConfigSetInput extends SecretsConfigUpdate {
 export async function handleSecretConfigSet(
 	input: SecretConfigSetInput,
 	options: SecretConfigOptions = {},
-): Promise<MetaCommandResult> {
+): Promise<SecretConfigSetResult | MetaCommandError> {
 	const { verify = true, ...update } = input;
 	try {
 		const existing = await readSecretsConfig(options.configPath);
@@ -105,7 +110,9 @@ export async function handleSecretConfigSet(
  * without writing. An invalid `secrets` structure is removed rather than
  * blocking the repair path.
  */
-export async function handleSecretConfigClear(options: SecretConfigOptions = {}): Promise<MetaCommandResult> {
+export async function handleSecretConfigClear(
+	options: SecretConfigOptions = {},
+): Promise<SecretConfigClearResult | MetaCommandError> {
 	try {
 		const cleared = await clearSecretsConfig(options.configPath);
 		const result: SecretConfigClearResult = { success: true, cleared };
@@ -131,7 +138,7 @@ export function registerSecretConfig(group: Command, format: () => OutputFormat)
 		.command("config")
 		.description("Show, set, or clear the KeePassXC secrets configuration")
 		.action(async () => {
-			renderOutput(await handleSecretConfigShow(), format());
+			renderOutput(await handleSecretConfigShow(), format(), renderSecretConfigShow);
 		});
 
 	config
@@ -156,6 +163,7 @@ export function registerSecretConfig(group: Command, format: () => OutputFormat)
 					verify: options.verify,
 				}),
 				format(),
+				renderSecretConfigSet,
 			);
 		});
 
@@ -163,6 +171,6 @@ export function registerSecretConfig(group: Command, format: () => OutputFormat)
 		.command("clear")
 		.description("Remove the secrets configuration")
 		.action(async () => {
-			renderOutput(await handleSecretConfigClear(), format());
+			renderOutput(await handleSecretConfigClear(), format(), renderSecretConfigClear);
 		});
 }

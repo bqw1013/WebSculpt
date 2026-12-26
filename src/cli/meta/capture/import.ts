@@ -2,8 +2,8 @@ import { access, constants, copyFile, cp, mkdir, writeFile } from "node:fs/promi
 import { dirname, join } from "node:path";
 import type { Command } from "commander";
 import { scanAllCommands } from "../../engine/command-discovery/scanner.js";
-import type { CaptureImportResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { resolveEntryFile } from "../../runtime/index.js";
 import { computeCaptureDraftFingerprint } from "./lib/capture-draft.js";
 import {
@@ -14,6 +14,7 @@ import {
 	writeCaptureYaml,
 	writeValidationRecord,
 } from "./lib/capture-io.js";
+import { type CaptureImportResult, renderCaptureImportResult } from "./render.js";
 
 const VALID_CAPTURE_NAME = /^[a-z0-9-]+$/;
 
@@ -78,7 +79,7 @@ export async function handleCaptureImport(
 	action: string,
 	options: CaptureImportOptions,
 	baseDir = process.cwd(),
-): Promise<MetaCommandResult> {
+): Promise<CaptureImportResult | MetaCommandError> {
 	try {
 		const command = await resolveInstalledCommand(domain, action);
 		if (!command) {
@@ -209,6 +210,6 @@ export function registerCaptureImport(group: Command, format: () => "human" | "j
 		.description("Import an installed command into a capture workspace")
 		.option("--name <name>", "Custom workspace name")
 		.action(async (domain: string, action: string, options: CaptureImportOptions) => {
-			renderOutput(await handleCaptureImport(domain, action, options), format());
+			renderOutput(await handleCaptureImport(domain, action, options), format(), renderCaptureImportResult);
 		});
 }

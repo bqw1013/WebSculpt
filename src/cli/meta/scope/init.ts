@@ -2,11 +2,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { writeScope } from "../../engine/scope.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
+import type { ScopeInitResult } from "./render.js";
+import { renderScopeMessage } from "./render.js";
 
 /** Handles the `scope init` command. */
-export async function handleScopeInit(cwd: string): Promise<MetaCommandResult> {
+export async function handleScopeInit(cwd: string): Promise<ScopeInitResult | MetaCommandError> {
 	const scopePath = join(cwd, ".websculpt", "scope.json");
 	if (existsSync(scopePath)) {
 		return {
@@ -30,6 +32,6 @@ export function registerScopeInit(group: Command, format: () => "human" | "json"
 		.command("init")
 		.description("Initialize a scope in the current directory")
 		.action(async () => {
-			renderOutput(await handleScopeInit(process.cwd()), format());
+			renderOutput(await handleScopeInit(process.cwd()), format(), renderScopeMessage);
 		});
 }

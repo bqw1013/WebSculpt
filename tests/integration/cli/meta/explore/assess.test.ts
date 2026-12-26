@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { handleExploreAssess } from "../../../../../src/cli/meta/explore/assess.js";
 import { readExploreYaml } from "../../../../../src/cli/meta/explore/lib/explore-io.js";
-import type { ExploreAssessFailedResult, ExploreAssessPassedResult } from "../../../../../src/cli/output.js";
+import type {
+	ExploreAssessFailedResult,
+	ExploreAssessPassedResult,
+} from "../../../../../src/cli/meta/explore/render.js";
 import {
 	ambiguousCandidateTrace,
 	browserTraceWithoutGuide,

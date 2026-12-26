@@ -3,9 +3,9 @@ import { basename, join } from "node:path";
 import type { Command } from "commander";
 import type { ResolvedCommand } from "../../engine/contract.js";
 import { listAllCommands } from "../../engine/registry.js";
-import type { CommandExportResult } from "../../output/types.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
+import { type CommandExportResult, renderExportResult } from "./render.js";
 
 /**
  * Resolves the set of commands to export from the given identifiers.
@@ -85,7 +85,7 @@ export async function exportCommandPackage(
 	identifiers: string[],
 	options: ExportCommandPackageOptions,
 	allCommands?: ResolvedCommand[],
-): Promise<MetaCommandResult> {
+): Promise<CommandExportResult | MetaCommandError> {
 	try {
 		const targetDir = options.to;
 
@@ -192,7 +192,7 @@ export async function exportCommandPackage(
 export async function handleCommandExport(
 	identifiers: string[],
 	options: ExportCommandPackageOptions,
-): Promise<MetaCommandResult> {
+): Promise<CommandExportResult | MetaCommandError> {
 	return await exportCommandPackage(identifiers, options);
 }
 
@@ -204,6 +204,6 @@ export function registerExport(group: Command, format: () => "human" | "json"): 
 		.requiredOption("--to <dir>", "Target directory for the export package")
 		.option("--force", "Overwrite non-empty target directory")
 		.action(async (identifiers: string[], options: { to: string; force?: boolean }) => {
-			renderOutput(await handleCommandExport(identifiers, options), format());
+			renderOutput(await handleCommandExport(identifiers, options), format(), renderExportResult);
 		});
 }

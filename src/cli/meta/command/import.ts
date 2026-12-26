@@ -6,12 +6,20 @@ import { hasDeclaredSecretFields, normalizeSecretsDeclaration } from "../../../i
 import type { CommandManifest, ValidationDetail } from "../../../types/index.js";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
-import type { CommandImportResult, ImportEntry, ImportFailureEntry } from "../../output/types.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { CommandInstallationError, installCommand, planCommandInstallation } from "../lib/command-installation.js";
 import { isLoadError, loadCommandSource } from "../lib/command-source-loader.js";
 import { validateCommandSource } from "../lib/command-validation.js";
+import {
+	type CommandImportResult,
+	type CommandImportSuccessResult,
+	type CommandImportValidationFailureResult,
+	type ImportEntry,
+	type ImportFailureEntry,
+	renderImportFailureResult,
+	renderImportSuccessResult,
+} from "./render.js";
 
 /** Shape of the optional index.json in an export package. */
 interface ExportIndex {
@@ -260,7 +268,7 @@ export interface ImportCommandPackageOptions {
 
 /** Outcome of an import attempt before the registry index is refreshed. */
 export interface ImportCommandPackageOutcome {
-	result: MetaCommandResult;
+	result: CommandImportResult | CommandImportValidationFailureResult | MetaCommandError;
 	/** Whether the caller must rebuild the registry index. */
 	rebuildIndex: boolean;
 }
@@ -346,16 +354,15 @@ export async function importCommandPackage(options: ImportCommandPackageOptions)
 			for (const [cmdId, details] of errors) {
 				perCommandDetails[cmdId] = details;
 			}
-			const result: MetaCommandResult = {
+			const result: CommandImportValidationFailureResult = {
 				success: false,
 				error: {
 					code: "VALIDATION_ERROR",
 					message: `Validation failed for ${errors.size} command(s)`,
 					details: [...errors.values()].flat(),
 				},
+				perCommandDetails,
 			};
-			// Attach per-command grouping for JSON consumers.
-			(result as unknown as Record<string, unknown>).perCommandDetails = perCommandDetails;
 			return { result, rebuildIndex: false };
 		}
 
@@ -403,7 +410,7 @@ export async function importCommandPackage(options: ImportCommandPackageOptions)
 		}
 
 		const warnings = buildImportWarnings(targets, results);
-		const result: CommandImportResult = {
+		const result: CommandImportSuccessResult = {
 			success: true,
 			results,
 			...(warnings.length > 0 ? { warnings } : {}),
@@ -430,7 +437,7 @@ export async function handleCommandImport(options: {
 	from: string;
 	force?: boolean;
 	dryRun?: boolean;
-}): Promise<MetaCommandResult> {
+}): Promise<CommandImportResult | CommandImportValidationFailureResult | MetaCommandError> {
 	const { result, rebuildIndex: shouldRebuild } = await importCommandPackage(options);
 	if (shouldRebuild) {
 		await rebuildIndexBestEffort();
@@ -447,6 +454,11 @@ export function registerImport(group: Command, format: () => "human" | "json"): 
 		.option("--force", "Overwrite existing user commands")
 		.option("--dry-run", "Validate and report without writing any files")
 		.action(async (options: { from: string; force?: boolean; dryRun?: boolean }) => {
-			renderOutput(await handleCommandImport(options), format());
+			renderOutput(
+				await handleCommandImport(options),
+				format(),
+				renderImportSuccessResult,
+				renderImportFailureResult,
+			);
 		});
 }

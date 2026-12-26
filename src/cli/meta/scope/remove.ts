@@ -1,10 +1,15 @@
 import type { Command } from "commander";
 import { findScope, readScope, writeScope } from "../../engine/scope.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
+import type { ScopeRemoveResult } from "./render.js";
+import { renderScopeMessage } from "./render.js";
 
 /** Handles the `scope remove <identifier>` command. */
-export async function handleScopeRemove(cwd: string, identifier: string): Promise<MetaCommandResult> {
+export async function handleScopeRemove(
+	cwd: string,
+	identifier: string,
+): Promise<ScopeRemoveResult | MetaCommandError> {
 	const scopePath = findScope(cwd);
 	if (!scopePath) {
 		return {
@@ -40,6 +45,6 @@ export function registerScopeRemove(group: Command, format: () => "human" | "jso
 		.command("remove <identifier>")
 		.description("Remove a command or domain from the current scope")
 		.action(async (identifier: string) => {
-			renderOutput(await handleScopeRemove(process.cwd(), identifier), format());
+			renderOutput(await handleScopeRemove(process.cwd(), identifier), format(), renderScopeMessage);
 		});
 }

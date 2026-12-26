@@ -1,11 +1,13 @@
 import type { Command } from "commander";
 import { listAllCommands } from "../../engine/registry.js";
 import { findScope, readScope, writeScope } from "../../engine/scope.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
+import type { ScopeAddResult } from "./render.js";
+import { renderScopeMessage } from "./render.js";
 
 /** Handles the `scope add <identifier>` command. */
-export async function handleScopeAdd(cwd: string, identifier: string): Promise<MetaCommandResult> {
+export async function handleScopeAdd(cwd: string, identifier: string): Promise<ScopeAddResult | MetaCommandError> {
 	const scopePath = findScope(cwd);
 	if (!scopePath) {
 		return {
@@ -55,6 +57,6 @@ export function registerScopeAdd(group: Command, format: () => "human" | "json")
 		.command("add <identifier>")
 		.description("Add a command or domain to the current scope")
 		.action(async (identifier: string) => {
-			renderOutput(await handleScopeAdd(process.cwd(), identifier), format());
+			renderOutput(await handleScopeAdd(process.cwd(), identifier), format(), renderScopeMessage);
 		});
 }

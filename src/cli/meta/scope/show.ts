@@ -1,11 +1,12 @@
 import type { Command } from "commander";
 import { listAllCommands } from "../../engine/registry.js";
 import { findScope, readScope } from "../../engine/scope.js";
-import type { MetaCommandResult, ScopeShowResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { ScopeShowResult, ScopeShowSuccess } from "./render.js";
+import { renderScopeShowResult } from "./render.js";
 
 /** Handles the `scope show` command. */
-export async function handleScopeShow(cwd: string): Promise<MetaCommandResult> {
+export async function handleScopeShow(cwd: string): Promise<ScopeShowSuccess> {
 	const scopePath = findScope(cwd);
 	if (!scopePath) {
 		return {
@@ -33,6 +34,6 @@ export function registerScopeShow(group: Command, format: () => "human" | "json"
 		.command("show")
 		.description("Display the current scope configuration")
 		.action(async () => {
-			renderOutput(await handleScopeShow(process.cwd()), format());
+			renderOutput(await handleScopeShow(process.cwd()), format(), renderScopeShowResult);
 		});
 }

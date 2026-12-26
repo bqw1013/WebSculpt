@@ -3,8 +3,8 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import type { CommandRuntime, ValidationDetail } from "../../../types/index.js";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
-import type { CaptureNewResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { isExecutable, normalizeRuntime } from "../../runtime/index.js";
 import { generateEvidenceTemplate, writeDraftSkeleton } from "./lib/capture-draft.js";
 import {
@@ -14,6 +14,7 @@ import {
 	scanCommandLibrarySnapshot,
 	writeCaptureYaml,
 } from "./lib/capture-io.js";
+import { type CaptureNewResult, renderCaptureNewResult } from "./render.js";
 
 const VALID_CAPTURE_NAME = /^[a-z0-9-]+$/;
 
@@ -34,7 +35,7 @@ export async function handleCaptureNew(
 	name: string,
 	options: CaptureNewOptions,
 	baseDir = process.cwd(),
-): Promise<MetaCommandResult> {
+): Promise<CaptureNewResult | MetaCommandError> {
 	try {
 		if (!VALID_CAPTURE_NAME.test(name)) {
 			return {
@@ -164,7 +165,7 @@ export function registerCaptureNew(group: Command, format: () => "human" | "json
 		.requiredOption("--runtime <runtime>", "Runtime: node, browser, shell, python")
 		.option("--force", "Overwrite an existing capture workspace and allow user command conflicts")
 		.action(async (name: string, options: CaptureNewOptions) => {
-			renderOutput(await handleCaptureNew(name, options), format());
+			renderOutput(await handleCaptureNew(name, options), format(), renderCaptureNewResult);
 		});
 }
 

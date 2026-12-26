@@ -6,11 +6,12 @@ import { appendAuditLog } from "../../../infra/store.js";
 import type { CommandManifest } from "../../../types/index.js";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError, ValidationErrorResult } from "../../output/types.js";
 import { normalizeRuntime, resolveEntryFile } from "../../runtime/index.js";
 import { isLoadError, loadCommandSource } from "../lib/command-source-loader.js";
 import { validateCommandSource } from "../lib/command-validation.js";
+import { type CommandCreateResult, renderCreateResult } from "./render.js";
 
 /** Options for installing a command source into the command library. */
 export interface InstallCommandSourceOptions {
@@ -22,7 +23,7 @@ export interface InstallCommandSourceOptions {
 
 /** Outcome of a command source installation, including whether an existing command was replaced. */
 export interface CommandSourceInstallation {
-	result: MetaCommandResult;
+	result: CommandCreateResult | ValidationErrorResult | MetaCommandError;
 	/** True when the target command directory already existed and was replaced. */
 	overwrite: boolean;
 }
@@ -144,14 +145,14 @@ export async function installCommandFromSource(
 			await writeFile(join(commandDir, "context.md"), contextContent);
 		}
 
-		const result: MetaCommandResult = {
+		const result: CommandCreateResult = {
 			success: true,
 			command: `${domain}/${action}`,
 			path: commandDir,
 		};
 
 		if (warnings.length > 0) {
-			(result as unknown as Record<string, unknown>).warnings = warnings;
+			result.warnings = warnings;
 		}
 
 		return { result, overwrite: isOverwrite };
@@ -175,7 +176,7 @@ export async function handleCommandCreate(
 	domain: string,
 	action: string,
 	options: { fromDir: string; force?: boolean },
-): Promise<MetaCommandResult> {
+): Promise<CommandCreateResult | ValidationErrorResult | MetaCommandError> {
 	const { result, overwrite } = await installCommandFromSource(domain, action, options.fromDir, {
 		force: options.force,
 	});
@@ -215,6 +216,6 @@ export function registerCreate(group: Command, format: () => "human" | "json"): 
 		)
 		.option("--force", "Overwrite an existing command")
 		.action(async (domain: string, action: string, options: { fromDir: string; force?: boolean }) => {
-			renderOutput(await handleCommandCreate(domain, action, options), format());
+			renderOutput(await handleCommandCreate(domain, action, options), format(), renderCreateResult);
 		});
 }

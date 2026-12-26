@@ -1,9 +1,10 @@
 import type { Command } from "commander";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError, ValidationErrorResult } from "../../output/types.js";
 import { isLoadError, loadCommandSource } from "../lib/command-source-loader.js";
 import { validateCommandSource } from "../lib/command-validation.js";
+import { type CommandValidateResult, renderValidationResult } from "./render.js";
 
 /**
  * Validates a command directory without installing it.
@@ -15,7 +16,7 @@ export async function handleCommandValidate(
 	fromDir: string,
 	domain?: string,
 	action?: string,
-): Promise<MetaCommandResult> {
+): Promise<CommandValidateResult | ValidationErrorResult | MetaCommandError> {
 	if (domain !== undefined && RESERVED_DOMAINS.has(domain)) {
 		return {
 			success: false,
@@ -72,6 +73,6 @@ export function registerValidate(group: Command, format: () => "human" | "json")
 		.argument("[domain]", "Optional domain to simulate injection")
 		.argument("[action]", "Optional action to simulate injection")
 		.action(async (domain: string | undefined, action: string | undefined, options: { fromDir: string }) => {
-			renderOutput(await handleCommandValidate(options.fromDir, domain, action), format());
+			renderOutput(await handleCommandValidate(options.fromDir, domain, action), format(), renderValidationResult);
 		});
 }

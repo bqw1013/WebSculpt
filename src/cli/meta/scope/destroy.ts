@@ -2,11 +2,13 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Command } from "commander";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
+import type { ScopeDestroyResult } from "./render.js";
+import { renderScopeMessage } from "./render.js";
 
 /** Handles the `scope destroy` command. */
-export async function handleScopeDestroy(cwd: string): Promise<MetaCommandResult> {
+export async function handleScopeDestroy(cwd: string): Promise<ScopeDestroyResult | MetaCommandError> {
 	const scopePath = join(cwd, ".websculpt", "scope.json");
 	if (!existsSync(scopePath)) {
 		return {
@@ -37,6 +39,6 @@ export function registerScopeDestroy(group: Command, format: () => "human" | "js
 		.command("destroy")
 		.description("Remove the scope in the current directory")
 		.action(async () => {
-			renderOutput(await handleScopeDestroy(process.cwd()), format());
+			renderOutput(await handleScopeDestroy(process.cwd()), format(), renderScopeMessage);
 		});
 }

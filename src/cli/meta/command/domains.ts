@@ -2,8 +2,8 @@ import type { Command } from "commander";
 import type { ResolvedCommand } from "../../engine/contract.js";
 import { listAllCommands } from "../../engine/registry.js";
 import { listScopedCommands } from "../../engine/scope.js";
-import type { CommandDomainsResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import { type CommandDomainsResult, renderDomainsResult } from "./render.js";
 
 /**
  * Derives the sorted unique domains from visible commands.
@@ -20,7 +20,7 @@ export function buildCommandDomainsResult(commands: ResolvedCommand[]): CommandD
  * sorted alphabetically. Unless `all` is true, the nearest active scope filters
  * the command set first.
  */
-export function handleCommandDomains(all = false, cwd = process.cwd()): MetaCommandResult {
+export function handleCommandDomains(all = false, cwd = process.cwd()): CommandDomainsResult {
 	return buildCommandDomainsResult(all ? listAllCommands() : listScopedCommands(cwd));
 }
 
@@ -31,6 +31,6 @@ export function registerDomains(group: Command, format: () => "human" | "json"):
 		.description("List available command domains (scoped by default)")
 		.option("--all", "Show all domains, bypassing scope filtering")
 		.action(async (options: { all?: boolean }) => {
-			renderOutput(handleCommandDomains(options.all ?? false), format());
+			renderOutput(handleCommandDomains(options.all ?? false), format(), renderDomainsResult);
 		});
 }

@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
 	CommandImportFailureResult,
+	CommandImportResult,
 	CommandImportSuccessResult,
-	MetaCommandResult,
-} from "../../../../src/cli/output/types.js";
+} from "../../../../src/cli/meta/command/render.js";
 import type { ValidationDetail } from "../../../../src/types/index.js";
 
 vi.mock("../../../../src/cli/meta/lib/command-source-loader.js", () => ({
@@ -36,7 +36,6 @@ import {
 } from "../../../../src/cli/meta/lib/command-installation.js";
 import { isLoadError, loadCommandSource } from "../../../../src/cli/meta/lib/command-source-loader.js";
 import { validateCommandSource } from "../../../../src/cli/meta/lib/command-validation.js";
-import { isCommandImportResult } from "../../../../src/cli/output/renderers/command.js";
 import { USER_COMMANDS_DIR } from "../../../../src/infra/paths.js";
 
 const packageDirs: string[] = [];
@@ -60,17 +59,23 @@ async function createPackage(commandIds: string[]): Promise<string> {
 	return pkgDir;
 }
 
+type ImportHandlerResult = Awaited<ReturnType<typeof handleCommandImport>>;
+
+function hasImportResults(result: ImportHandlerResult): result is CommandImportResult {
+	return "results" in result;
+}
+
 /** Narrows a handler result to the completed import response. */
-function importSuccess(result: MetaCommandResult): CommandImportSuccessResult {
-	if (!isCommandImportResult(result) || !result.success) {
+function importSuccess(result: ImportHandlerResult): CommandImportSuccessResult {
+	if (!hasImportResults(result) || !result.success) {
 		throw new Error("Expected a completed import with results");
 	}
 	return result;
 }
 
 /** Narrows a handler result to the partial-failure import response. */
-function importFailure(result: MetaCommandResult): CommandImportFailureResult {
-	if (!isCommandImportResult(result) || result.success) {
+function importFailure(result: ImportHandlerResult): CommandImportFailureResult {
+	if (!hasImportResults(result) || result.success) {
 		throw new Error("Expected a partial import failure with results");
 	}
 	return result;

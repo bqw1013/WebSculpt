@@ -1,6 +1,6 @@
 import { isSecretError } from "../../../infra/secrets/types.js";
 import { SECRET_FIELDS, type SecretField } from "../../../types/index.js";
-import type { SecretCheckFailure } from "../../output/types.js";
+import type { SecretCheckFailure } from "./render.js";
 
 /** Orders credential fields as username, password, totp regardless of input order. */
 export function orderSecretFields(fields: Iterable<SecretField>): SecretField[] {

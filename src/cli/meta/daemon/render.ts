@@ -1,17 +1,63 @@
-import { formatUptime, printKeyValue } from "../formatters.js";
-import type {
-	DaemonLogsResult,
-	DaemonRestartResult,
-	DaemonStartResult,
-	DaemonStatusResult,
-	DaemonStopResult,
-	MetaCommandResult,
-} from "../types.js";
+import { formatUptime, printKeyValue } from "../../output/formatters.js";
+import type { CommandSuccessBase } from "../../output/types.js";
 
-export function isDaemonStatusResult(r: MetaCommandResult): r is DaemonStatusResult {
-	return r.success && "status" in r && typeof (r as DaemonStatusResult).status === "object";
+/** Successful result of `daemon stop`. */
+export interface DaemonStopResult extends CommandSuccessBase {
+	message: string;
 }
 
+/** Runtime health status returned by the daemon health endpoint. */
+export interface DaemonHealthStatus {
+	pid: number;
+	uptime: number;
+	healthy: boolean;
+	degraded: boolean;
+	browser: {
+		connected: boolean;
+		lazy: boolean;
+		pages: number;
+	};
+	sessions: {
+		active: number;
+		max: number;
+		total: number;
+	};
+	resources: {
+		rssMB: number;
+		heapUsedMB: number;
+		heapTotalMB: number;
+	};
+	limits: {
+		commandTimeoutSec: number;
+		maxConcurrentSessions: number;
+		maxTotalPages: number;
+		memoryWarningMB: number;
+		memoryLimitMB: number;
+		restartAfterExecutions: number;
+	};
+}
+
+/** Successful result of `daemon status`. */
+export interface DaemonStatusResult extends CommandSuccessBase {
+	status: DaemonHealthStatus;
+}
+
+/** Successful result of `daemon logs`. */
+export interface DaemonLogsResult extends CommandSuccessBase {
+	lines: string[];
+}
+
+/** Successful result of `daemon start`. */
+export interface DaemonStartResult extends CommandSuccessBase {
+	message: string;
+}
+
+/** Successful result of `daemon restart`. */
+export interface DaemonRestartResult extends CommandSuccessBase {
+	message: string;
+}
+
+/** Prints daemon health, resource usage, and configured limits. */
 export function renderDaemonStatus(result: DaemonStatusResult): void {
 	const s = result.status;
 	console.log("Daemon Status");
@@ -44,36 +90,24 @@ export function renderDaemonStatus(result: DaemonStatusResult): void {
 	}
 }
 
-export function isDaemonLogsResult(r: MetaCommandResult): r is DaemonLogsResult {
-	return r.success && "lines" in r && Array.isArray((r as DaemonLogsResult).lines);
-}
-
+/** Prints daemon log lines. */
 export function renderDaemonLogs(result: DaemonLogsResult): void {
 	for (const line of result.lines) {
 		console.log(line);
 	}
 }
 
-export function isDaemonStartResult(r: MetaCommandResult): r is DaemonStartResult {
-	return r.success && "message" in r && typeof (r as DaemonStartResult).message === "string";
-}
-
+/** Prints the `daemon start` success message. */
 export function renderDaemonStart(result: DaemonStartResult): void {
 	console.log(result.message);
 }
 
-export function isDaemonStopResult(r: MetaCommandResult): r is DaemonStopResult {
-	return r.success && "message" in r && typeof (r as DaemonStopResult).message === "string";
-}
-
+/** Prints the `daemon stop` success message. */
 export function renderDaemonStop(result: DaemonStopResult): void {
 	console.log(result.message);
 }
 
-export function isDaemonRestartResult(r: MetaCommandResult): r is DaemonRestartResult {
-	return r.success && "message" in r && typeof (r as DaemonRestartResult).message === "string";
-}
-
+/** Prints the `daemon restart` success message. */
 export function renderDaemonRestart(result: DaemonRestartResult): void {
 	console.log(result.message);
 }

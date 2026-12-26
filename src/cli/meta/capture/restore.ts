@@ -3,9 +3,10 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { USER_COMMANDS_DIR } from "../../../infra/paths.js";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
-import type { CaptureRestoreResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { getCaptureWorkspacePath, readCaptureYaml } from "./lib/capture-io.js";
+import { type CaptureRestoreResult, renderCaptureRestoreResult } from "./render.js";
 
 /**
  * Handles the `capture restore <workspace-name>` command.
@@ -15,7 +16,10 @@ import { getCaptureWorkspacePath, readCaptureYaml } from "./lib/capture-io.js";
  *
  * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleCaptureRestore(name: string, baseDir = process.cwd()): Promise<MetaCommandResult> {
+export async function handleCaptureRestore(
+	name: string,
+	baseDir = process.cwd(),
+): Promise<CaptureRestoreResult | MetaCommandError> {
 	const workspacePath = getCaptureWorkspacePath(name, baseDir);
 
 	try {
@@ -93,6 +97,6 @@ export function registerCaptureRestore(group: Command, format: () => "human" | "
 		.command("restore <workspace-name>")
 		.description("Restore an installed command from a capture workspace backup")
 		.action(async (name: string) => {
-			renderOutput(await handleCaptureRestore(name), format());
+			renderOutput(await handleCaptureRestore(name), format(), renderCaptureRestoreResult);
 		});
 }

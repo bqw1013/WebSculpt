@@ -3,11 +3,15 @@ import { dirname } from "node:path";
 import type { Command } from "commander";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
 import { findCommand } from "../../engine/registry.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
+import { type CommandRemoveResult, renderRemoveResult } from "./render.js";
 
 /** Removes a user-defined command and returns a normalized result. */
-export async function handleCommandRemove(domain: string, action: string): Promise<MetaCommandResult> {
+export async function handleCommandRemove(
+	domain: string,
+	action: string,
+): Promise<CommandRemoveResult | MetaCommandError> {
 	try {
 		const resolved = findCommand(domain, action);
 		if (!resolved) {
@@ -66,6 +70,6 @@ export function registerRemove(group: Command, format: () => "human" | "json"): 
 		.command("remove <domain> <action>")
 		.description("Remove a user command")
 		.action(async (domain: string, action: string) => {
-			renderOutput(await handleCommandRemove(domain, action), format());
+			renderOutput(await handleCommandRemove(domain, action), format(), renderRemoveResult);
 		});
 }

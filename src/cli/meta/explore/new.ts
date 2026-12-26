@@ -1,10 +1,11 @@
 import { access, constants, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
-import type { ExploreNewResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { generateTraceTemplate } from "./lib/explore-draft.js";
 import { type ExploreYaml, getExploreWorkspacePath, writeExploreYaml } from "./lib/explore-io.js";
+import { type ExploreNewResult, renderExploreNewResult } from "./render.js";
 
 const VALID_EXPLORE_NAME = /^[a-z0-9-]+$/;
 
@@ -17,7 +18,10 @@ export interface ExploreNewOptions {
 /**
  * Creates an explore workspace with metadata and a trace template.
  */
-export async function handleExploreNew(name: string, options: ExploreNewOptions): Promise<MetaCommandResult> {
+export async function handleExploreNew(
+	name: string,
+	options: ExploreNewOptions,
+): Promise<ExploreNewResult | MetaCommandError> {
 	try {
 		if (!VALID_EXPLORE_NAME.test(name)) {
 			return {
@@ -99,6 +103,6 @@ export function registerExploreNew(group: Command, format: () => "human" | "json
 		.requiredOption("--intent <intent>", "Description of the exploration goal")
 		.option("--force", "Overwrite an existing explore workspace")
 		.action(async (name: string, options: ExploreNewOptions) => {
-			renderOutput(await handleExploreNew(name, options), format());
+			renderOutput(await handleExploreNew(name, options), format(), renderExploreNewResult);
 		});
 }

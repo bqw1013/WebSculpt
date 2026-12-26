@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { discoverCommandsFromDir, importCommandPackage } from "../../../../../src/cli/meta/command/import.js";
-import type { ImportEntry } from "../../../../../src/cli/output/types.js";
+import type { ImportEntry } from "../../../../../src/cli/meta/command/render.js";
 import {
 	COMPLETE_CONTEXT,
 	COMPLETE_README,

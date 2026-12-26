@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { EXPLORE_DIR, WORKSPACE_ROOT } from "../../shared.js";
+import { EXPLORE_DIR, WORKSPACE_ROOT } from "../../workspace-paths.js";
 
 /** Machine-readable metadata stored in explore.yaml. */
 export interface ExploreYaml {

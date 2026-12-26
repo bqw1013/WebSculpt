@@ -25,7 +25,15 @@ import {
 	handleSecretConfigShow,
 } from "../../../../src/cli/meta/secret/config.js";
 import { handleSecretList } from "../../../../src/cli/meta/secret/list.js";
-import { renderOutput } from "../../../../src/cli/output.js";
+import {
+	renderSecretCheckFailureOutcome,
+	renderSecretCheckSuccess,
+	renderSecretConfigClear,
+	renderSecretConfigSet,
+	renderSecretConfigShow,
+	renderSecretList,
+} from "../../../../src/cli/meta/secret/render.js";
+import { renderOutput } from "../../../../src/cli/output/index.js";
 
 const tempDirs: string[] = [];
 
@@ -101,7 +109,7 @@ describe("secret list", () => {
 				{ domain: "github", fields: ["totp", "password", "username"] },
 			]),
 		});
-		renderOutput(result, "json");
+		renderOutput(result, "json", renderSecretList);
 
 		expect(JSON.parse(String(logSpy.mock.calls[0]?.[0]))).toEqual({
 			success: true,
@@ -122,7 +130,7 @@ describe("secret list", () => {
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
 		const result = await handleSecretList({ configPath });
-		renderOutput(result, "json");
+		renderOutput(result, "json", renderSecretList);
 
 		const payload = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
 		expect(payload.success).toBe(false);
@@ -136,7 +144,7 @@ describe("secret list", () => {
 		const configPath = await writeSecretsConfig();
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		renderOutput(await handleSecretList({ configPath, createBackend: backendWith([]) }), "human");
+		renderOutput(await handleSecretList({ configPath, createBackend: backendWith([]) }), "human", renderSecretList);
 
 		expect(logSpy).toHaveBeenCalledWith("No credential entries found in the configured KeePassXC database.");
 		logSpy.mockRestore();
@@ -153,7 +161,7 @@ describe("secret check", () => {
 			configPath,
 			createBackend: backendWith([{ domain: "github", fields: ["username", "password"] }]),
 		});
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretCheckSuccess, renderSecretCheckFailureOutcome);
 
 		expect(mocks.listAllCommands).toHaveBeenCalled();
 		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc (ready)");
@@ -173,7 +181,7 @@ describe("secret check", () => {
 			configPath,
 			createBackend: backendWith([{ domain: "github", fields: ["username"] }], ["reddit"]),
 		});
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretCheckSuccess, renderSecretCheckFailureOutcome);
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, "SECRET_NOT_FOUND: Missing required credentials for 1 domain: reddit");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "  github: ok");
@@ -193,7 +201,7 @@ describe("secret check", () => {
 			configPath,
 			createBackend: backendWith([], [], listEntries),
 		});
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretCheckSuccess, renderSecretCheckFailureOutcome);
 
 		expect(logSpy).toHaveBeenNthCalledWith(
 			1,
@@ -212,7 +220,7 @@ describe("secret check", () => {
 			configPath,
 			createBackend: backendWith([]),
 		});
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretCheckSuccess, renderSecretCheckFailureOutcome);
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc (ready)");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "  github: ok");
@@ -236,7 +244,7 @@ describe("secret config", () => {
 			{ database: join(dir, "vault.kdbx"), keyfile: join(dir, "vault.keyx"), verify: false },
 			{ configPath, detectExecutable: async () => null },
 		);
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretConfigSet);
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: saved (verification skipped)");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "backend: keepassxc");
@@ -251,7 +259,7 @@ describe("secret config", () => {
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
 		const result = await handleSecretConfigShow({ configPath });
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretConfigShow);
 
 		const dir = dirname(configPath);
 		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc");
@@ -265,7 +273,7 @@ describe("secret config", () => {
 		const configPath = await createConfigPath();
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		renderOutput(await handleSecretConfigShow({ configPath }), "human");
+		renderOutput(await handleSecretConfigShow({ configPath }), "human", renderSecretConfigShow);
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: not configured");
 		expect(logSpy).toHaveBeenNthCalledWith(
@@ -279,8 +287,8 @@ describe("secret config", () => {
 		const configuredPath = await writeSecretsConfig();
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		renderOutput(await handleSecretConfigClear({ configPath: configuredPath }), "human");
-		renderOutput(await handleSecretConfigClear({ configPath: configuredPath }), "human");
+		renderOutput(await handleSecretConfigClear({ configPath: configuredPath }), "human", renderSecretConfigClear);
+		renderOutput(await handleSecretConfigClear({ configPath: configuredPath }), "human", renderSecretConfigClear);
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, "secrets: cleared");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "secrets: nothing to clear");
@@ -303,7 +311,7 @@ describe("secret config", () => {
 				}),
 			},
 		);
-		renderOutput(result, "json");
+		renderOutput(result, "json", renderSecretConfigSet);
 
 		const payload = JSON.parse(String(logSpy.mock.calls[0]?.[0])) as { success: boolean; error: { code: string } };
 		expect(payload.success).toBe(false);
@@ -321,7 +329,7 @@ describe("secret config", () => {
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
 		const result = await handleSecretConfigClear({ configPath });
-		renderOutput(result, "human");
+		renderOutput(result, "human", renderSecretConfigClear);
 
 		expect(logSpy).toHaveBeenNthCalledWith(1, expect.stringContaining("SECRETS_UNAVAILABLE"));
 		expect(process.exitCode).toBe(1);

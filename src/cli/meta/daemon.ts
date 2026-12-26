@@ -5,15 +5,22 @@ import { ensureDaemonClient } from "../../daemon/client/lifecycle.js";
 import { DAEMON_JSON, isProcessAlive, readDaemonState } from "../../daemon/client/state.js";
 import { sendRequest } from "../../daemon/client/transport.js";
 import { DAEMON_LOG_FILE } from "../../infra/paths.js";
+import { renderOutput } from "../output/index.js";
+import type { MetaCommandError } from "../output/types.js";
 import type {
 	DaemonLogsResult,
 	DaemonRestartResult,
 	DaemonStartResult,
 	DaemonStatusResult,
 	DaemonStopResult,
-	MetaCommandError,
-} from "../output.js";
-import { renderOutput } from "../output.js";
+} from "./daemon/render.js";
+import {
+	renderDaemonLogs,
+	renderDaemonRestart,
+	renderDaemonStart,
+	renderDaemonStatus,
+	renderDaemonStop,
+} from "./daemon/render.js";
 import { getFormat } from "./shared.js";
 
 const STOP_POLL_INTERVAL_MS = 200;
@@ -128,7 +135,7 @@ export async function handleDaemonStart(): Promise<DaemonStartResult | MetaComma
 export async function handleDaemonRestart(): Promise<DaemonRestartResult | MetaCommandError> {
 	const stopResult = await handleDaemonStop();
 	if (!stopResult.success) {
-		return stopResult as MetaCommandError;
+		return stopResult;
 	}
 
 	// Cooldown to allow the OS to release sockets and other resources.
@@ -203,7 +210,7 @@ export function registerDaemonMeta(program: Command): void {
 		.command("status")
 		.description("Show daemon health and resource status")
 		.action(async () => {
-			renderOutput(await handleDaemonStatus(), format());
+			renderOutput(await handleDaemonStatus(), format(), renderDaemonStatus);
 		});
 
 	daemon
@@ -211,27 +218,27 @@ export function registerDaemonMeta(program: Command): void {
 		.description("Show recent daemon log entries")
 		.option("--lines <n>", "Number of lines to show", (val) => Number.parseInt(val, 10))
 		.action(async (options: { lines?: number }) => {
-			renderOutput(await handleDaemonLogs({ lines: options.lines }), format());
+			renderOutput(await handleDaemonLogs({ lines: options.lines }), format(), renderDaemonLogs);
 		});
 
 	daemon
 		.command("start")
 		.description("Start the background daemon if not already running")
 		.action(async () => {
-			renderOutput(await handleDaemonStart(), format());
+			renderOutput(await handleDaemonStart(), format(), renderDaemonStart);
 		});
 
 	daemon
 		.command("restart")
 		.description("Restart the background daemon")
 		.action(async () => {
-			renderOutput(await handleDaemonRestart(), format());
+			renderOutput(await handleDaemonRestart(), format(), renderDaemonRestart);
 		});
 
 	daemon
 		.command("stop")
 		.description("Stop the running daemon process")
 		.action(async () => {
-			renderOutput(await handleDaemonStop(), format());
+			renderOutput(await handleDaemonStop(), format(), renderDaemonStop);
 		});
 }

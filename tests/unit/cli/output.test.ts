@@ -1,451 +1,127 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CommandImportResult } from "../../../src/cli/output/types.js";
-import type { CaptureNewResult } from "../../../src/cli/output.js";
-import { renderOutput } from "../../../src/cli/output.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderOutput } from "../../../src/cli/output/index.js";
+import type { CommandSuccessBase, MetaCommandError, ValidationErrorResult } from "../../../src/cli/output/types.js";
+
+interface TestSuccess extends CommandSuccessBase {
+	value: string;
+}
+
+interface TestFailure extends MetaCommandError {
+	results: string[];
+}
+
+const SUCCESS: TestSuccess = { success: true, value: "done" };
+const FAILURE: TestFailure = {
+	success: false,
+	error: { code: "IMPORT_ERROR", message: "import stopped" },
+	results: ["notes/save"],
+};
+const VALIDATION_FAILURE: ValidationErrorResult = {
+	success: false,
+	error: {
+		code: "VALIDATION_ERROR",
+		message: "Invalid command",
+		details: [
+			{ level: "error", code: "MANIFEST_INVALID", message: "Missing command id" },
+			{ level: "warning", code: "DOCS_MISSING", message: "README is missing" },
+		],
+	},
+};
 
 describe("renderOutput", () => {
 	beforeEach(() => {
 		process.exitCode = undefined;
 	});
-	it("prints pretty-printed JSON for a create success in json mode", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: true, command: "notes/save", path: "/tmp/notes/save" }, "json");
-		expect(logSpy).toHaveBeenCalledWith(
-			JSON.stringify({ success: true, command: "notes/save", path: "/tmp/notes/save" }, null, 2),
-		);
-		logSpy.mockRestore();
+
+	afterEach(() => {
+		process.exitCode = undefined;
+		vi.restoreAllMocks();
 	});
 
-	it("prints a human confirmation for a create success", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: true, command: "notes/save", path: "/tmp/notes/save" }, "human");
-		expect(logSpy).toHaveBeenCalledWith("Created command notes/save at /tmp/notes/save");
-		logSpy.mockRestore();
-	});
+	it("calls only the success renderer for human success", () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const renderSuccess = vi.fn<(result: TestSuccess) => void>();
+		const renderFailure = vi.fn<(result: TestFailure) => void>();
 
-	it("prints a human confirmation for a remove success", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: true, command: "notes/delete" }, "human");
-		expect(logSpy).toHaveBeenCalledWith("Removed command notes/delete");
-		logSpy.mockRestore();
-	});
+		renderOutput(SUCCESS, "human", renderSuccess, renderFailure);
 
-	it("prints a human message for config init success", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: true, message: "WebSculpt initialized." }, "human");
-		expect(logSpy).toHaveBeenCalledWith("WebSculpt initialized.");
-		logSpy.mockRestore();
-	});
-
-	it("prints a concise list in human mode when commands exist", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				commands: [
-					{
-						domain: "example",
-						action: "hello",
-						type: "builtin",
-						id: "example-hello",
-						description: "Say hello",
-						requiresBrowser: false,
-						authRequired: "unknown",
-					},
-				],
-			},
-			"human",
-		);
-		expect(logSpy).toHaveBeenCalledTimes(2);
-		expect(logSpy).toHaveBeenNthCalledWith(1, "Command                  Source   Browser  Login  Description");
-		expect(logSpy).toHaveBeenNthCalledWith(2, "websculpt example hello  builtin  no              Say hello");
-		logSpy.mockRestore();
-	});
-
-	it("prints 'No commands available.' in human mode for an empty list", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: true, commands: [] }, "human");
-		expect(logSpy).toHaveBeenCalledWith("No commands available.");
-		logSpy.mockRestore();
-	});
-
-	it("prints an error in human mode as CODE: message", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: false, error: { code: "RESERVED_DOMAIN", message: "Domain is reserved" } }, "human");
-		expect(logSpy).toHaveBeenCalledWith("RESERVED_DOMAIN: Domain is reserved");
-		logSpy.mockRestore();
-	});
-
-	it("prints an error as JSON in json mode", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: false, error: { code: "NOT_FOUND", message: "Missing" } }, "json");
-		expect(logSpy).toHaveBeenCalledWith(
-			JSON.stringify({ success: false, error: { code: "NOT_FOUND", message: "Missing" } }, null, 2),
-		);
-		logSpy.mockRestore();
-	});
-
-	it("sets process.exitCode to 1 for an error result in human mode", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: false, error: { code: "ERR", message: "fail" } }, "human");
-		expect(process.exitCode).toBe(1);
-		logSpy.mockRestore();
-	});
-
-	it("sets process.exitCode to 1 for an error result in json mode", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: false, error: { code: "ERR", message: "fail" } }, "json");
-		expect(process.exitCode).toBe(1);
-		logSpy.mockRestore();
-	});
-
-	it("does not set process.exitCode for a success result", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput({ success: true, command: "notes/save", path: "/tmp/notes/save" }, "human");
+		expect(renderSuccess).toHaveBeenCalledTimes(1);
+		expect(renderSuccess).toHaveBeenCalledWith(SUCCESS);
+		expect(renderFailure).not.toHaveBeenCalled();
+		expect(log).not.toHaveBeenCalled();
 		expect(process.exitCode).toBeUndefined();
-		logSpy.mockRestore();
 	});
 
-	it("prints a human-readable contract card for command show", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				command: {
-					id: "example-hello",
-					domain: "example",
-					action: "hello",
-					description: "Say hello",
-					runtime: "node",
-					source: "builtin",
-					path: "/tmp/example/hello",
-					entryFile: "command.js",
-					parameters: [],
-					prerequisites: [],
-					assets: { manifest: true, readme: true, context: true, entryFile: true },
-					requiresBrowser: false,
-				},
-			},
-			"human",
-		);
-		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("example-hello"));
-		logSpy.mockRestore();
+	it("preserves an existing exit code for human success", () => {
+		process.exitCode = 7;
+		const renderSuccess = vi.fn<(result: TestSuccess) => void>();
+		const renderFailure = vi.fn<(result: TestFailure) => void>();
+
+		renderOutput(SUCCESS, "human", renderSuccess, renderFailure);
+
+		expect(renderSuccess).toHaveBeenCalledTimes(1);
+		expect(renderFailure).not.toHaveBeenCalled();
+		expect(process.exitCode).toBe(7);
 	});
 
-	it("appends README content after the contract card in human mode when readmeContent is present", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				command: {
-					id: "example-hello",
-					domain: "example",
-					action: "hello",
-					description: "Say hello",
-					runtime: "node",
-					source: "builtin",
-					path: "/tmp/example/hello",
-					entryFile: "command.js",
-					parameters: [],
-					prerequisites: [],
-					assets: { manifest: true, readme: true, context: true, entryFile: true },
-					requiresBrowser: false,
-				},
-				readmeContent: "# Usage\nRun with --name",
-			},
-			"human",
-		);
-		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("example-hello"));
-		expect(logSpy).toHaveBeenCalledWith("--- README ---");
-		expect(logSpy).toHaveBeenCalledWith("# Usage\nRun with --name");
-		logSpy.mockRestore();
-	});
+	it("calls only the custom failure renderer for human failure", () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const renderSuccess = vi.fn<(result: TestSuccess) => void>();
+		const renderFailure = vi.fn<(result: TestFailure) => void>();
 
-	it("renders required before optional credential groups in command show", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				command: {
-					id: "example-login",
-					domain: "example",
-					action: "login",
-					description: "Log in",
-					runtime: "browser",
-					source: "builtin",
-					path: "/tmp/example/login",
-					entryFile: "command.js",
-					parameters: [],
-					prerequisites: [],
-					assets: { manifest: true, readme: true, context: true, entryFile: true },
-					requiresBrowser: true,
-					secrets: { required: ["username", "password"], optional: ["totp"] },
-				},
-			},
-			"human",
-		);
-		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
-		expect(output).toContain("secrets:");
-		expect(output).toContain("required: username, password");
-		expect(output).toContain("optional: totp");
-		expect(output.indexOf("required:")).toBeLessThan(output.indexOf("optional:"));
-		logSpy.mockRestore();
-	});
+		renderOutput(FAILURE, "human", renderSuccess, renderFailure);
 
-	it("renders an empty credential group as a dash", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				command: {
-					id: "example-login",
-					domain: "example",
-					action: "login",
-					description: "Log in",
-					runtime: "browser",
-					source: "builtin",
-					path: "/tmp/example/login",
-					entryFile: "command.js",
-					parameters: [],
-					prerequisites: [],
-					assets: { manifest: true, readme: true, context: true, entryFile: true },
-					requiresBrowser: true,
-					secrets: { required: [], optional: ["totp"] },
-				},
-			},
-			"human",
-		);
-		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
-		expect(output).toContain("required: -");
-		expect(output).toContain("optional: totp");
-		logSpy.mockRestore();
-	});
-
-	it("omits the credential section when the command declares no secrets", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				command: {
-					id: "example-hello",
-					domain: "example",
-					action: "hello",
-					description: "Say hello",
-					runtime: "node",
-					source: "builtin",
-					path: "/tmp/example/hello",
-					entryFile: "command.js",
-					parameters: [],
-					prerequisites: [],
-					assets: { manifest: true, readme: true, context: true, entryFile: true },
-					requiresBrowser: false,
-				},
-			},
-			"human",
-		);
-		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
-		expect(output).not.toContain("secrets:");
-		logSpy.mockRestore();
-	});
-
-	it("shows boolean and string effective parameter types in command show", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		renderOutput(
-			{
-				success: true,
-				command: {
-					id: "example-login",
-					domain: "example",
-					action: "login",
-					description: "Log in",
-					runtime: "browser",
-					source: "builtin",
-					path: "/tmp/example/login",
-					entryFile: "command.js",
-					parameters: [
-						{ name: "wait", type: "boolean", description: "Wait" },
-						{ name: "mode", description: "Mode" },
-					],
-					prerequisites: [],
-					assets: { manifest: true, readme: true, context: true, entryFile: true },
-					requiresBrowser: true,
-				},
-			},
-			"human",
-		);
-		const output = logSpy.mock.calls.map((call) => call[0]).join("\n");
-		expect(output).toMatch(/wait\s+optional\s+boolean/);
-		expect(output).toMatch(/mode\s+optional\s+string/);
-		logSpy.mockRestore();
-	});
-
-	it("prints a capture new result as JSON", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		const result = createCaptureNewResult();
-
-		renderOutput(result, "json");
-
-		expect(logSpy).toHaveBeenCalledWith(JSON.stringify(result, null, 2));
-		logSpy.mockRestore();
-	});
-
-	it("prints a human-readable capture new summary", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-		renderOutput(createCaptureNewResult(), "human");
-
-		expect(logSpy).toHaveBeenCalledWith("Capture workspace created at /tmp/.websculpt/captures/github-trending");
-		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("github/get-trending"));
-		expect(logSpy).toHaveBeenCalledWith("Next: websculpt capture status github-trending");
-		logSpy.mockRestore();
-	});
-
-	it("renders a partial import failure with every status and the preserved version", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-		renderOutput(
-			{
-				success: false,
-				error: { code: "IMPORT_ERROR", message: 'Failed to install "notes/save": disk full' },
-				results: [
-					{ command: "notes/list", status: "installed" },
-					{
-						command: "notes/save",
-						status: "failed",
-						error: { code: "INSTALL_ERROR", message: "Unable to commit the staged command: disk full" },
-						recoveryPath: "/tmp/.websculpt/import-abc/backup",
-					},
-					{ command: "notes/delete", status: "not_attempted" },
-				],
-			},
-			"human",
-		);
-
-		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
-		expect(logSpy).toHaveBeenCalledWith("  notes/list");
-		expect(logSpy).toHaveBeenCalledWith("Failed 1 command(s):");
-		expect(logSpy).toHaveBeenCalledWith("  notes/save");
-		expect(logSpy).toHaveBeenCalledWith("    INSTALL_ERROR: Unable to commit the staged command: disk full");
-		expect(logSpy).toHaveBeenCalledWith("    Previous version kept at /tmp/.websculpt/import-abc/backup");
-		expect(logSpy).toHaveBeenCalledWith("Not attempted 1 command(s):");
-		expect(logSpy).toHaveBeenCalledWith("  notes/delete");
-		expect(logSpy).toHaveBeenCalledWith('IMPORT_ERROR: Failed to install "notes/save": disk full');
+		expect(renderFailure).toHaveBeenCalledTimes(1);
+		expect(renderFailure).toHaveBeenCalledWith(FAILURE);
+		expect(renderSuccess).not.toHaveBeenCalled();
+		expect(log).not.toHaveBeenCalled();
 		expect(process.exitCode).toBe(1);
-		logSpy.mockRestore();
 	});
 
-	it("prints a partial import failure with its results as JSON in json mode", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		const result: CommandImportResult = {
-			success: false,
-			error: { code: "IMPORT_ERROR", message: "import stopped" },
-			results: [
-				{ command: "notes/list", status: "installed" },
-				{ command: "notes/save", status: "failed", error: { code: "INSTALL_ERROR", message: "disk full" } },
-				{ command: "notes/delete", status: "not_attempted" },
-			],
-		};
+	it("renders CODE: message and details for human failure without a custom renderer", () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const renderSuccess = vi.fn<(result: TestSuccess) => void>();
 
-		renderOutput(result, "json");
+		renderOutput(VALIDATION_FAILURE, "human", renderSuccess);
 
-		expect(logSpy).toHaveBeenCalledWith(JSON.stringify(result, null, 2));
+		expect(log.mock.calls.map((call) => call[0])).toEqual([
+			"VALIDATION_ERROR: Invalid command",
+			"  [ERROR] MANIFEST_INVALID: Missing command id",
+			"  [WARNING] DOCS_MISSING: README is missing",
+		]);
+		expect(renderSuccess).not.toHaveBeenCalled();
 		expect(process.exitCode).toBe(1);
-		logSpy.mockRestore();
 	});
 
-	it("groups a completed import by installed, overwritten and skipped status", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+	it("prints a successful result as pretty JSON without invoking human renderers", () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const renderSuccess = vi.fn<(result: TestSuccess) => void>();
+		const renderFailure = vi.fn<(result: TestFailure) => void>();
 
-		renderOutput(
-			{
-				success: true,
-				results: [
-					{ command: "notes/list", status: "installed" },
-					{ command: "notes/save", status: "overwritten" },
-					{ command: "notes/delete", status: "skipped" },
-				],
-			},
-			"human",
-		);
+		renderOutput(SUCCESS, "json", renderSuccess, renderFailure);
 
-		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
-		expect(logSpy).toHaveBeenCalledWith("Overwritten 1 command(s):");
-		expect(logSpy).toHaveBeenCalledWith("Skipped 1 command(s):");
-		logSpy.mockRestore();
+		expect(log).toHaveBeenCalledTimes(1);
+		const output = String(log.mock.calls[0]?.[0]);
+		expect(output).toBe(JSON.stringify(SUCCESS, null, 2));
+		expect(JSON.parse(output)).toEqual(SUCCESS);
+		expect(renderSuccess).not.toHaveBeenCalled();
+		expect(renderFailure).not.toHaveBeenCalled();
+		expect(process.exitCode).toBeUndefined();
 	});
 
-	it("prints credential-check warnings after a completed import", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+	it("prints a failed result as pretty JSON and marks it failed without invoking human renderers", () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const renderSuccess = vi.fn<(result: TestSuccess) => void>();
+		const renderFailure = vi.fn<(result: TestFailure) => void>();
 
-		renderOutput(
-			{
-				success: true,
-				results: [{ command: "demo/login", status: "installed" }],
-				warnings: [
-					{
-						code: "SECRETS_CHECK_RECOMMENDED",
-						message: 'Run "websculpt secret check" to verify the configured vault.',
-						level: "warning",
-					},
-				],
-			},
-			"human",
-		);
+		renderOutput(FAILURE, "json", renderSuccess, renderFailure);
 
-		expect(logSpy).toHaveBeenCalledWith("Installed 1 command(s):");
-		expect(logSpy).toHaveBeenCalledWith("Warnings:");
-		expect(logSpy).toHaveBeenCalledWith(
-			'  [WARNING] SECRETS_CHECK_RECOMMENDED: Run "websculpt secret check" to verify the configured vault.',
-		);
-		logSpy.mockRestore();
-	});
-
-	it("renders a secret list without field values", () => {
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-		renderOutput(
-			{
-				success: true,
-				backend: "keepassxc",
-				entries: [{ domain: "github", fields: ["username", "password", "totp"] }],
-			},
-			"human",
-		);
-
-		expect(logSpy).toHaveBeenCalledWith("github: username, password, totp");
-		logSpy.mockRestore();
+		expect(log).toHaveBeenCalledTimes(1);
+		const output = String(log.mock.calls[0]?.[0]);
+		expect(output).toBe(JSON.stringify(FAILURE, null, 2));
+		expect(JSON.parse(output)).toEqual(FAILURE);
+		expect(renderSuccess).not.toHaveBeenCalled();
+		expect(renderFailure).not.toHaveBeenCalled();
+		expect(process.exitCode).toBe(1);
 	});
 });
-
-function createCaptureNewResult(): CaptureNewResult {
-	return {
-		success: true,
-		capture: {
-			name: "github-trending",
-			path: "/tmp/.websculpt/captures/github-trending",
-			domain: "github",
-			action: "get-trending",
-			runtime: "browser",
-		},
-		commandLibrarySnapshot: {
-			totalCommands: 2,
-			sameDomainCommands: ["github/get-trending"],
-			nameConflict: true,
-			conflictSource: "builtin",
-		},
-		summary: {
-			domain: "github",
-			action: "get-trending",
-			duplicateWarning: "Builtin command exists",
-			estimatedSteps: 5,
-		},
-		next: "websculpt capture status github-trending",
-		warnings: [
-			{
-				code: "BUILTIN_OVERRIDE",
-				message: "Builtin command already exists",
-				level: "warning",
-			},
-		],
-	};
-}

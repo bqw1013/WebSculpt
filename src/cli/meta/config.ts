@@ -1,11 +1,12 @@
 import type { Command } from "commander";
 import { initStore } from "../../infra/store.js";
-import type { MetaCommandResult } from "../output.js";
-import { renderOutput } from "../output.js";
+import { renderOutput } from "../output/index.js";
+import type { ConfigInitResult } from "./config/render.js";
+import { renderConfigInit } from "./config/render.js";
 import { getFormat } from "./shared.js";
 
 /** Initializes the WebSculpt environment and returns a normalized result. */
-export async function handleConfigInit(): Promise<MetaCommandResult> {
+export async function handleConfigInit(): Promise<ConfigInitResult> {
 	await initStore();
 	return {
 		success: true,
@@ -20,6 +21,6 @@ export function registerConfigMeta(program: Command): void {
 	cfg.command("init")
 		.description("Initialize ~/.websculpt with config.json and log.jsonl")
 		.action(async () => {
-			renderOutput(await handleConfigInit(), format());
+			renderOutput(await handleConfigInit(), format(), renderConfigInit);
 		});
 }

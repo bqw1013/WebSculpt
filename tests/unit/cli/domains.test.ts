@@ -10,9 +10,10 @@ vi.mock("../../../src/cli/engine/execution/orchestrator.js", () => ({
 	executeCommand: vi.fn(),
 }));
 
-vi.mock("../../../src/cli/output/formatters.js", () => ({
-	printJson: vi.fn(),
-}));
+vi.mock("../../../src/cli/output/formatters.js", async (importOriginal) => {
+	const actual = await importOriginal<Record<string, unknown>>();
+	return { ...actual, printJson: vi.fn() };
+});
 
 import { registerDomainCommands } from "../../../src/cli/domains.js";
 import type { ResolvedCommand } from "../../../src/cli/engine/contract.js";

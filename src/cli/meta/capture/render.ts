@@ -1,16 +1,30 @@
-import { printKeyValue, printWarnings } from "../formatters.js";
-import type {
-	CaptureImportResult,
-	CaptureNewResult,
-	CaptureRestoreResult,
-	CaptureStatusResult,
-	MetaCommandResult,
-} from "../types.js";
+import type { ValidationDetail } from "../../../types/index.js";
+import { printKeyValue, printWarnings } from "../../output/formatters.js";
+import type { CommandLibrarySnapshot } from "./lib/capture-io.js";
+import type { ArtifactState } from "./lib/capture-state.js";
 
-export function isCaptureNewResult(r: MetaCommandResult): r is CaptureNewResult {
-	return r.success && "capture" in r && "commandLibrarySnapshot" in r;
+/** Result shape for a successful capture workspace creation. */
+export interface CaptureNewResult {
+	success: true;
+	capture: {
+		name: string;
+		path: string;
+		domain: string;
+		action: string;
+		runtime: string;
+	};
+	commandLibrarySnapshot: CommandLibrarySnapshot;
+	summary: {
+		domain: string;
+		action: string;
+		duplicateWarning?: string;
+		estimatedSteps: number;
+	};
+	next: string;
+	warnings?: ValidationDetail[];
 }
 
+/** Renders a successful `capture new` result in human-readable form. */
 export function renderCaptureNewResult(result: CaptureNewResult): void {
 	console.log(`Capture workspace created at ${result.capture.path}`);
 	console.log("");
@@ -35,10 +49,22 @@ export function renderCaptureNewResult(result: CaptureNewResult): void {
 	console.log(`Next: ${result.next}`);
 }
 
-export function isCaptureImportResult(r: MetaCommandResult): r is CaptureImportResult {
-	return r.success && "capture" in r && "importedFrom" in r;
+/** Result shape for a successful capture import. */
+export interface CaptureImportResult {
+	success: true;
+	capture: {
+		name: string;
+		path: string;
+		domain: string;
+		action: string;
+		runtime: string;
+	};
+	importedFrom: string;
+	next: string;
+	warnings?: ValidationDetail[];
 }
 
+/** Renders a successful `capture import` result in human-readable form. */
 export function renderCaptureImportResult(result: CaptureImportResult): void {
 	console.log(`Capture workspace imported at ${result.capture.path}`);
 	console.log("");
@@ -55,8 +81,27 @@ export function renderCaptureImportResult(result: CaptureImportResult): void {
 	console.log(`Next: ${result.next}`);
 }
 
-export function isCaptureStatusResult(r: MetaCommandResult): r is CaptureStatusResult {
-	return r.success && "artifacts" in r && "readyToFinalize" in r;
+/** Result shape for a successful capture status query. */
+export interface CaptureStatusResult {
+	success: true;
+	capture: {
+		name: string;
+		path: string;
+	};
+	artifacts: {
+		evidence: ArtifactState;
+		command: ArtifactState;
+		manifest: ArtifactState;
+		readme: ArtifactState;
+		context: ArtifactState;
+		validation: ArtifactState;
+	};
+	readyToFinalize: boolean;
+	next: {
+		action: string;
+		target?: string;
+	};
+	warnings?: ValidationDetail[];
 }
 
 function formatNextHint(result: CaptureStatusResult): string {
@@ -90,6 +135,7 @@ function formatNextHint(result: CaptureStatusResult): string {
 	}
 }
 
+/** Renders a successful `capture status` result in human-readable form. */
 export function renderCaptureStatusResult(result: CaptureStatusResult): void {
 	console.log(`Capture status for ${result.capture.name}`);
 	console.log(`Workspace: ${result.capture.path}`);
@@ -125,10 +171,16 @@ export function renderCaptureStatusResult(result: CaptureStatusResult): void {
 	}
 }
 
-export function isCaptureRestoreResult(r: MetaCommandResult): r is CaptureRestoreResult {
-	return r.success && "sourceType" in r && "next" in r && !("capture" in r) && !("artifacts" in r);
+/** Result shape for a successful capture restore. */
+export interface CaptureRestoreResult {
+	success: true;
+	command: string;
+	path: string;
+	sourceType: "user" | "builtin";
+	next: string;
 }
 
+/** Renders a successful `capture restore` result in human-readable form. */
 export function renderCaptureRestoreResult(result: CaptureRestoreResult): void {
 	console.log(`Command restored: ${result.command}`);
 	console.log("");

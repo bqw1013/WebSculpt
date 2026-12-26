@@ -1,4 +1,5 @@
-import type { ValidationDetail } from "../../types/index.js";
+import { SECRET_GROUP_ORDER } from "../../infra/secrets/declaration.js";
+import type { SecretsDeclaration, ValidationDetail } from "../../types/index.js";
 
 /** Formats uptime in full precision (e.g. "1h 59m 59s", "5m 3s", "42s"). */
 export function formatUptime(seconds: number): string {
@@ -37,4 +38,19 @@ export function printJson(data: unknown): void {
 	} catch (err) {
 		console.error("Failed to serialize output:", err instanceof Error ? err.message : String(err));
 	}
+}
+
+/**
+ * Formats a secrets declaration as indented `required` and `optional` lines.
+ *
+ * Groups always render as `required` then `optional`, with an empty group as `-`.
+ * Malformed input is tolerated because raw manifests are not schema-validated here:
+ * non-array groups render as empty and non-string entries are dropped.
+ */
+export function formatSecretDeclarationLines(secrets: SecretsDeclaration): string[] {
+	return SECRET_GROUP_ORDER.map((group) => {
+		const value: unknown = secrets[group];
+		const fields = Array.isArray(value) ? value.filter((field): field is string => typeof field === "string") : [];
+		return `  ${group}: ${fields.length > 0 ? fields.join(", ") : "-"}`;
+	});
 }

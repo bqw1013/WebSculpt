@@ -1,7 +1,8 @@
 import type { Command } from "commander";
 import { type CreateSecretsServiceOptions, createSecretsService } from "../../../infra/secrets/service.js";
-import type { MetaCommandResult, OutputFormat, SecretListResult } from "../../output/types.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError, OutputFormat } from "../../output/types.js";
+import { renderSecretList, type SecretListResult } from "./render.js";
 import { compareSecretDomains, orderSecretFields, secretFailureResult } from "./shared.js";
 
 /**
@@ -9,7 +10,9 @@ import { compareSecretDomains, orderSecretFields, secretFailureResult } from "./
  *
  * Entries are sorted by domain and expose only field names, never values.
  */
-export async function handleSecretList(options: CreateSecretsServiceOptions = {}): Promise<MetaCommandResult> {
+export async function handleSecretList(
+	options: CreateSecretsServiceOptions = {},
+): Promise<SecretListResult | MetaCommandError> {
 	try {
 		const service = await createSecretsService(options);
 		const entries = await service.list();
@@ -32,6 +35,6 @@ export function registerSecretList(group: Command, format: () => OutputFormat): 
 		.command("list")
 		.description("List credential domains and their available fields")
 		.action(async () => {
-			renderOutput(await handleSecretList(), format());
+			renderOutput(await handleSecretList(), format(), renderSecretList);
 		});
 }

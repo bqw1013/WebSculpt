@@ -1,10 +1,11 @@
 import { access, constants } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { getCaptureWorkspacePath } from "./lib/capture-io.js";
 import { computeCaptureStatus } from "./lib/capture-state.js";
+import { type CaptureStatusResult, renderCaptureStatusResult } from "./render.js";
 
 /**
  * Handles the `capture status <name>` command.
@@ -12,7 +13,7 @@ import { computeCaptureStatus } from "./lib/capture-state.js";
  * Reads the capture workspace from disk, runs the pure-functional status
  * machine, and returns the current artifact states with the next action.
  */
-export async function handleCaptureStatus(name: string): Promise<MetaCommandResult> {
+export async function handleCaptureStatus(name: string): Promise<CaptureStatusResult | MetaCommandError> {
 	const workspacePath = getCaptureWorkspacePath(name);
 	try {
 		await access(join(workspacePath, "capture.yaml"), constants.F_OK);
@@ -57,6 +58,6 @@ export function registerCaptureStatus(group: Command, format: () => "human" | "j
 		.command("status <name>")
 		.description("Show capture workspace status and next action")
 		.action(async (name: string) => {
-			renderOutput(await handleCaptureStatus(name), format());
+			renderOutput(await handleCaptureStatus(name), format(), renderCaptureStatusResult);
 		});
 }

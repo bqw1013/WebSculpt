@@ -2,9 +2,10 @@ import { access, constants, copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { findScope, readScope, writeScope } from "../../engine/scope.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError, ValidationErrorResult } from "../../output/types.js";
 import { handleCommandCreate } from "../command/create.js";
+import { type CommandCreateResult, renderCreateResult } from "../command/render.js";
 import { getCaptureDraftPath, getCaptureWorkspacePath, readCaptureYaml } from "./lib/capture-io.js";
 import { type CaptureStatusData, computeCaptureStatus } from "./lib/capture-state.js";
 
@@ -26,7 +27,7 @@ export async function handleCaptureFinalize(
 	name: string,
 	options: CaptureFinalizeOptions = {},
 	baseDir = process.cwd(),
-): Promise<MetaCommandResult> {
+): Promise<CommandCreateResult | ValidationErrorResult | MetaCommandError> {
 	const workspacePath = getCaptureWorkspacePath(name, baseDir);
 	try {
 		await access(join(workspacePath, "capture.yaml"), constants.F_OK);
@@ -59,7 +60,7 @@ export async function handleCaptureFinalize(
 
 	// Copy evidence.md into the installed command directory so it is preserved
 	// when the capture workspace is later cleaned up.
-	if (createResult.success && "path" in createResult && typeof createResult.path === "string") {
+	if (createResult.success) {
 		try {
 			await copyFile(join(workspacePath, "evidence.md"), join(createResult.path, "evidence.md"));
 		} catch {
@@ -134,6 +135,6 @@ export function registerCaptureFinalize(group: Command, format: () => "human" | 
 		.description("Finalize a capture workspace and install the command")
 		.option("--force", "Overwrite an existing user command")
 		.action(async (name: string, options: CaptureFinalizeOptions) => {
-			renderOutput(await handleCaptureFinalize(name, options), format());
+			renderOutput(await handleCaptureFinalize(name, options), format(), renderCreateResult);
 		});
 }

@@ -14,7 +14,6 @@ import { handleScopeDestroy } from "../../../../src/cli/meta/scope/destroy.js";
 import { handleScopeInit } from "../../../../src/cli/meta/scope/init.js";
 import { handleScopeRemove } from "../../../../src/cli/meta/scope/remove.js";
 import { handleScopeShow } from "../../../../src/cli/meta/scope/show.js";
-import type { MetaCommandResult } from "../../../../src/cli/output.js";
 import type { CommandManifest } from "../../../../src/types/index.js";
 
 const tempDirs: string[] = [];
@@ -109,7 +108,9 @@ function sortedIdentifiers(commands: ResolvedCommand[]): string[] {
 	return identifiers(commands).sort();
 }
 
-function errorCodeOf(result: MetaCommandResult): string | undefined {
+type ErrorCodeResult = { success: true } | { success: false; error: { code: string } };
+
+function errorCodeOf(result: ErrorCodeResult): string | undefined {
 	return result.success ? undefined : result.error.code;
 }
 

@@ -3,9 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
-import type { MetaCommandResult, SkillUninstallResult } from "../output.js";
-import { renderOutput } from "../output.js";
+import { renderOutput } from "../output/index.js";
+import type { MetaCommandError, OutputFormat } from "../output/types.js";
 import { getFormat } from "./shared.js";
+import {
+	renderSkillResults,
+	renderSkillStatus,
+	type SkillInstallResult,
+	type SkillStatusResult,
+	type SkillUninstallResult,
+} from "./skill/render.js";
 
 const AGENTS = ["claude", "codex", "agents", "workbuddy"] as const;
 type Agent = (typeof AGENTS)[number];
@@ -167,7 +174,7 @@ export function handleSkillInstall(options: {
 	force?: boolean;
 	lang?: string;
 	name?: string;
-}): MetaCommandResult {
+}): SkillInstallResult | MetaCommandError {
 	try {
 		let sources: string[];
 		if (options.from) {
@@ -239,7 +246,11 @@ export function handleSkillInstall(options: {
 }
 
 /** Uninstalls the WebSculpt skill from agent directories. */
-export function handleSkillUninstall(options: { global?: boolean; agents?: string; name?: string }): MetaCommandResult {
+export function handleSkillUninstall(options: {
+	global?: boolean;
+	agents?: string;
+	name?: string;
+}): SkillUninstallResult | MetaCommandError {
 	try {
 		const scope = options.global ? "global" : "local";
 		const agents = parseAgents(options.agents);
@@ -304,7 +315,7 @@ export function handleSkillUninstall(options: { global?: boolean; agents?: strin
 }
 
 /** Displays the installation status of the WebSculpt skill across agents. */
-export function handleSkillStatus(): MetaCommandResult {
+export function handleSkillStatus(): SkillStatusResult {
 	const skillNames = getBuiltInSkillNames();
 	const lines: string[] = [];
 
@@ -330,7 +341,7 @@ export function handleSkillStatus(): MetaCommandResult {
 
 /** Registers skill sub-commands on the given program. */
 export function registerSkillMeta(program: Command): void {
-	const format = (): "human" | "json" => getFormat(program);
+	const format = (): OutputFormat => getFormat(program);
 	const skill = program.command("skill").description("Install strategy docs to AI agent directories");
 
 	skill
@@ -347,7 +358,7 @@ export function registerSkillMeta(program: Command): void {
 				name: string | undefined,
 				options: { global?: boolean; agents?: string; from?: string; force?: boolean; lang?: string },
 			) => {
-				renderOutput(handleSkillInstall({ ...options, name }), format());
+				renderOutput(handleSkillInstall({ ...options, name }), format(), renderSkillResults);
 			},
 		);
 
@@ -359,8 +370,8 @@ export function registerSkillMeta(program: Command): void {
 		.option("-a, --agents <agents>", "Target specific agents")
 		.action(async (name: string | undefined, options: { global?: boolean; agents?: string }) => {
 			const result = handleSkillUninstall({ ...options, name });
-			renderOutput(result, format());
-			if (result.success && (result as SkillUninstallResult).results.every((r) => r.status === "not_found")) {
+			renderOutput(result, format(), renderSkillResults);
+			if (result.success && result.results.every((r) => r.status === "not_found")) {
 				process.exitCode = 1;
 			}
 		});
@@ -369,6 +380,6 @@ export function registerSkillMeta(program: Command): void {
 		.command("status")
 		.description("Show skill installation status")
 		.action(async () => {
-			renderOutput(handleSkillStatus(), format());
+			renderOutput(handleSkillStatus(), format(), renderSkillStatus);
 		});
 }

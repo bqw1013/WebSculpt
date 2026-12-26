@@ -1,34 +1,71 @@
-import { SECRET_GROUP_ORDER } from "../../../infra/secrets/declaration.js";
 import type { KeepassxcSecretsConfig } from "../../../infra/secrets/types.js";
-import type { SecretsDeclaration } from "../../../types/index.js";
-import type {
-	MetaCommandResult,
-	SecretCheckFailure,
-	SecretCheckSuccess,
-	SecretConfigClearResult,
-	SecretConfigSetResult,
-	SecretConfigShowResult,
-	SecretListResult,
-} from "../types.js";
+import type { SecretField } from "../../../types/index.js";
+import { renderError } from "../../output/error.js";
+import type { MetaCommandError } from "../../output/types.js";
 
-/**
- * Formats a secrets declaration as indented `required` and `optional` lines.
- *
- * Groups always render as `required` then `optional`, with an empty group as `-`.
- * Malformed input is tolerated because raw manifests are not schema-validated here:
- * non-array groups render as empty and non-string entries are dropped.
- */
-export function formatSecretDeclarationLines(secrets: SecretsDeclaration): string[] {
-	return SECRET_GROUP_ORDER.map((group) => {
-		const value: unknown = secrets[group];
-		const fields = Array.isArray(value) ? value.filter((field): field is string => typeof field === "string") : [];
-		return `  ${group}: ${fields.length > 0 ? fields.join(", ") : "-"}`;
-	});
+/** Result shape for a successful `secret list`; values are never included. */
+export interface SecretListResult {
+	success: true;
+	backend: "keepassxc";
+	entries: Array<{
+		domain: string;
+		fields: SecretField[];
+	}>;
 }
 
-/** Matches a successful `secret list` result. */
-export function isSecretListResult(r: MetaCommandResult): r is SecretListResult {
-	return r.success && "backend" in r && "entries" in r && Array.isArray((r as SecretListResult).entries);
+/** A single domain outcome from `secret check`. */
+export interface SecretCheckEntry {
+	domain: string;
+	status: "ok" | "missing";
+	code?: string;
+	missing?: SecretField[];
+}
+
+/** Result shape for a fully passing `secret check`. */
+export interface SecretCheckSuccess {
+	success: true;
+	backend: "keepassxc";
+	results: Array<{
+		domain: string;
+		status: "ok";
+	}>;
+}
+
+/**
+ * Result shape for a failed `secret check` or `secret list`.
+ * `backend` and `results` are present only when per-domain results are available.
+ */
+export interface SecretCheckFailure {
+	success: false;
+	backend?: "keepassxc";
+	error: {
+		code: string;
+		message: string;
+		domain?: string;
+		field?: SecretField;
+	};
+	results?: SecretCheckEntry[];
+}
+
+/** Result shape for `secret config`; `config` is present only when configured. */
+export type SecretConfigShowResult =
+	| { success: true; configured: false }
+	| { success: true; configured: true; config: KeepassxcSecretsConfig };
+
+/** Result shape for a successful `secret config set`; never includes credential values. */
+export interface SecretConfigSetResult {
+	success: true;
+	config: KeepassxcSecretsConfig;
+	/** True when the configuration passed a probe before writing; false when verification was skipped. */
+	verified: boolean;
+	/** Absolute path filled in by automatic detection, when one was found. */
+	detectedExecutable?: string;
+}
+
+/** Result shape for a successful `secret config clear`; `cleared` reports whether anything changed. */
+export interface SecretConfigClearResult {
+	success: true;
+	cleared: boolean;
 }
 
 /** Prints one `<domain>: <fields>` line per entry, or an explicit empty message. */
@@ -42,22 +79,12 @@ export function renderSecretList(result: SecretListResult): void {
 	}
 }
 
-/** Matches a fully passing `secret check` result. */
-export function isSecretCheckSuccess(r: MetaCommandResult): r is SecretCheckSuccess {
-	return r.success && "backend" in r && "results" in r && Array.isArray((r as SecretCheckSuccess).results);
-}
-
 /** Prints the backend readiness line followed by one `ok` line per domain. */
 export function renderSecretCheckSuccess(result: SecretCheckSuccess): void {
 	console.log(`backend: ${result.backend} (ready)`);
 	for (const entry of result.results) {
 		console.log(`  ${entry.domain}: ok`);
 	}
-}
-
-/** Matches a `secret check` failure that carries per-domain results. */
-export function isSecretCheckFailure(r: MetaCommandResult): r is SecretCheckFailure {
-	return !r.success && "backend" in r && "results" in r && Array.isArray((r as SecretCheckFailure).results);
 }
 
 /** Prints the error line followed by each domain's status and missing fields. */
@@ -73,6 +100,15 @@ export function renderSecretCheckFailure(result: SecretCheckFailure): void {
 	}
 }
 
+/** Renders a secret-check failure, delegating errors without per-domain results to the shared renderer. */
+export function renderSecretCheckFailureOutcome(result: SecretCheckFailure | MetaCommandError): void {
+	if ("results" in result) {
+		renderSecretCheckFailure(result);
+		return;
+	}
+	renderError(result);
+}
+
 /** Formats the persisted configuration fields shared by show and set output. */
 function formatSecretsConfigLines(config: KeepassxcSecretsConfig): string[] {
 	return [
@@ -83,11 +119,6 @@ function formatSecretsConfigLines(config: KeepassxcSecretsConfig): string[] {
 		...(config.group === undefined ? [] : [`group: ${config.group}`]),
 		...(config.executable === undefined ? [] : [`executable: ${config.executable}`]),
 	];
-}
-
-/** Matches a successful `secret config` result. */
-export function isSecretConfigShowResult(r: MetaCommandResult): r is SecretConfigShowResult {
-	return r.success && "configured" in r;
 }
 
 /** Prints the saved configuration or an actionable not-configured message. */
@@ -102,11 +133,6 @@ export function renderSecretConfigShow(result: SecretConfigShowResult): void {
 	}
 }
 
-/** Matches a successful `secret config set` result. */
-export function isSecretConfigSetResult(r: MetaCommandResult): r is SecretConfigSetResult {
-	return r.success && "verified" in r && "config" in r;
-}
-
 /** Prints the write confirmation, any detected executable, and the saved configuration. */
 export function renderSecretConfigSet(result: SecretConfigSetResult): void {
 	console.log(`secrets: saved (${result.verified ? "verified" : "verification skipped"})`);
@@ -116,11 +142,6 @@ export function renderSecretConfigSet(result: SecretConfigSetResult): void {
 	for (const line of formatSecretsConfigLines(result.config)) {
 		console.log(line);
 	}
-}
-
-/** Matches a successful `secret config clear` result. */
-export function isSecretConfigClearResult(r: MetaCommandResult): r is SecretConfigClearResult {
-	return r.success && "cleared" in r;
 }
 
 /** Prints whether a configuration was removed or was already absent. */

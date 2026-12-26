@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import type { ValidationDetail } from "../../../../types/index.js";
 import { scanAllCommands } from "../../../engine/command-discovery/scanner.js";
-import { CAPTURE_DIR, WORKSPACE_ROOT } from "../../shared.js";
+import { CAPTURE_DIR, WORKSPACE_ROOT } from "../../workspace-paths.js";
 
 /** Objective command-library state captured when a workspace is created. */
 export interface CommandLibrarySnapshot {

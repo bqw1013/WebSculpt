@@ -3,8 +3,8 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import type { CommandParameter, ValidationDetail } from "../../../types/index.js";
 import { RESERVED_DOMAINS } from "../../engine/contract.js";
-import type { MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { isExecutable, normalizeRuntime, resolveEntryFile, runtimeRequiresBrowser } from "../../runtime/index.js";
 import type { ParsedParam } from "../lib/draft-templates.js";
 import {
@@ -13,6 +13,7 @@ import {
 	generateNextSteps,
 	generateReadmeTemplate,
 } from "../lib/draft-templates.js";
+import { type CommandDraftResult, renderDraftResult } from "./render.js";
 
 function collectOption(value: string, previous: string[]): string[] {
 	return previous.concat([value]);
@@ -23,18 +24,6 @@ export interface DraftOptions {
 	to?: string;
 	param?: string[];
 	force?: boolean;
-}
-
-export interface DraftResult {
-	success: true;
-	draftPath: string;
-	files: string[];
-	runtime: string;
-	nextSteps: Array<{
-		action: string;
-		file?: string;
-		command?: string;
-	}>;
 }
 
 /**
@@ -79,7 +68,7 @@ export async function handleCommandDraft(
 	domain: string,
 	action: string,
 	options: DraftOptions,
-): Promise<MetaCommandResult> {
+): Promise<CommandDraftResult | MetaCommandError> {
 	try {
 		if (RESERVED_DOMAINS.has(domain)) {
 			return {
@@ -165,7 +154,7 @@ export async function handleCommandDraft(
 			runtime,
 			nextSteps,
 			warnings: warnings.length > 0 ? warnings : undefined,
-		} as DraftResult;
+		};
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
 		return {
@@ -190,7 +179,7 @@ export function registerDraft(group: Command, format: () => "human" | "json"): v
 				action: string,
 				options: { runtime?: string; to?: string; param: string[]; force?: boolean },
 			) => {
-				renderOutput(await handleCommandDraft(domain, action, options), format());
+				renderOutput(await handleCommandDraft(domain, action, options), format(), renderDraftResult);
 			},
 		);
 }

@@ -1,17 +1,26 @@
 import { access, constants } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
-import type { ExploreAssessFailedResult, ExploreAssessPassedResult, MetaCommandResult } from "../../output.js";
-import { renderOutput } from "../../output.js";
+import { renderOutput } from "../../output/index.js";
+import type { MetaCommandError } from "../../output/types.js";
 import { auditTrace, parseAssessmentCandidate } from "./lib/explore-audit.js";
 import { getExploreWorkspacePath, readExploreYaml, readTraceMd, writeExploreYaml } from "./lib/explore-io.js";
+import {
+	type ExploreAssessFailedResult,
+	type ExploreAssessPassedResult,
+	type ExploreAssessResult,
+	renderExploreAssessPassedResult,
+} from "./render.js";
 
 /**
  * Audits an explore workspace's trace.md and persists the result to explore.yaml.
  *
  * @param baseDir - Directory that holds the project-local `.websculpt` tree
  */
-export async function handleExploreAssess(name: string, baseDir = process.cwd()): Promise<MetaCommandResult> {
+export async function handleExploreAssess(
+	name: string,
+	baseDir = process.cwd(),
+): Promise<ExploreAssessResult | MetaCommandError> {
 	try {
 		const workspacePath = getExploreWorkspacePath(name, baseDir);
 
@@ -143,6 +152,6 @@ export function registerExploreAssess(group: Command, format: () => "human" | "j
 		.command("assess <name>")
 		.description("Audit an explore workspace's trace.md")
 		.action(async (name: string) => {
-			renderOutput(await handleExploreAssess(name), format());
+			renderOutput(await handleExploreAssess(name), format(), renderExploreAssessPassedResult);
 		});
 }
