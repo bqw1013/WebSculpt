@@ -59,23 +59,6 @@ export interface ExploreAssessFailedResult {
 /** Union of explore assess results. */
 export type ExploreAssessResult = ExploreAssessPassedResult | ExploreAssessFailedResult;
 
-/** Renders a failed explore assessment with its audit gaps in human-readable form. */
-export function renderExploreAssessFailedResult(result: ExploreAssessFailedResult): void {
-	console.log(`Explore assessment failed for ${result.explore.name}`);
-	console.log("");
-	printKeyValue("code:", result.error.code);
-	printKeyValue("reason:", result.error.message);
-	if (result.audit.missingHeadings.length > 0) {
-		printKeyValue("missing headings:", result.audit.missingHeadings.join(", "));
-	}
-	if (result.audit.emptyHeadings.length > 0) {
-		printKeyValue("empty headings:", result.audit.emptyHeadings.join(", "));
-	}
-	if (result.audit.keywordGaps.length > 0) {
-		printKeyValue("keyword gaps:", result.audit.keywordGaps.join(", "));
-	}
-}
-
 /** Renders a successful explore assessment in human-readable form. */
 export function renderExploreAssessPassedResult(result: ExploreAssessPassedResult): void {
 	console.log(`Explore assessment for ${result.explore.name}`);

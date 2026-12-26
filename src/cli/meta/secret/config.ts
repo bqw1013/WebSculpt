@@ -5,11 +5,12 @@ import { detectKeepassxcExecutable } from "../../../infra/secrets/detect.js";
 import { createKeepassxcBackend } from "../../../infra/secrets/keepassxc.js";
 import type { KeepassxcSecretsConfig, SecretsBackend } from "../../../infra/secrets/types.js";
 import { renderOutput } from "../../output/index.js";
-import type { MetaCommandError, OutputFormat } from "../../output/types.js";
+import type { OutputFormat } from "../../output/types.js";
 import {
 	renderSecretConfigClear,
 	renderSecretConfigSet,
 	renderSecretConfigShow,
+	type SecretCheckFailure,
 	type SecretConfigClearResult,
 	type SecretConfigSetResult,
 	type SecretConfigShowResult,
@@ -38,7 +39,7 @@ export interface SecretConfigOptions {
  */
 export async function handleSecretConfigShow(
 	options: SecretConfigOptions = {},
-): Promise<SecretConfigShowResult | MetaCommandError> {
+): Promise<SecretConfigShowResult | SecretCheckFailure> {
 	try {
 		const config = await readSecretsConfig(options.configPath);
 		if (config === null) {
@@ -69,7 +70,7 @@ export interface SecretConfigSetInput extends SecretsConfigUpdate {
 export async function handleSecretConfigSet(
 	input: SecretConfigSetInput,
 	options: SecretConfigOptions = {},
-): Promise<SecretConfigSetResult | MetaCommandError> {
+): Promise<SecretConfigSetResult | SecretCheckFailure> {
 	const { verify = true, ...update } = input;
 	try {
 		const existing = await readSecretsConfig(options.configPath);
@@ -112,7 +113,7 @@ export async function handleSecretConfigSet(
  */
 export async function handleSecretConfigClear(
 	options: SecretConfigOptions = {},
-): Promise<SecretConfigClearResult | MetaCommandError> {
+): Promise<SecretConfigClearResult | SecretCheckFailure> {
 	try {
 		const cleared = await clearSecretsConfig(options.configPath);
 		const result: SecretConfigClearResult = { success: true, cleared };

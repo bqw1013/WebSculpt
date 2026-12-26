@@ -8,6 +8,7 @@ import { DAEMON_LOG_FILE } from "../../infra/paths.js";
 import { renderOutput } from "../output/index.js";
 import type { MetaCommandError } from "../output/types.js";
 import type {
+	DaemonHealthStatus,
 	DaemonLogsResult,
 	DaemonRestartResult,
 	DaemonStartResult,
@@ -27,6 +28,40 @@ const STOP_POLL_INTERVAL_MS = 200;
 const STOP_POLL_MAX_WAIT_MS = 10000;
 const SIGKILL_CONFIRM_MAX_WAIT_MS = 3000;
 const RESTART_COOLDOWN_MS = 500;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDaemonHealthStatus(value: unknown): value is DaemonHealthStatus {
+	if (!isRecord(value)) return false;
+	const { browser, sessions, resources, limits } = value;
+	return (
+		typeof value.pid === "number" &&
+		typeof value.uptime === "number" &&
+		typeof value.healthy === "boolean" &&
+		typeof value.degraded === "boolean" &&
+		isRecord(browser) &&
+		typeof browser.connected === "boolean" &&
+		typeof browser.lazy === "boolean" &&
+		typeof browser.pages === "number" &&
+		isRecord(sessions) &&
+		typeof sessions.active === "number" &&
+		typeof sessions.max === "number" &&
+		typeof sessions.total === "number" &&
+		isRecord(resources) &&
+		typeof resources.rssMB === "number" &&
+		typeof resources.heapUsedMB === "number" &&
+		typeof resources.heapTotalMB === "number" &&
+		isRecord(limits) &&
+		typeof limits.commandTimeoutSec === "number" &&
+		typeof limits.maxConcurrentSessions === "number" &&
+		typeof limits.maxTotalPages === "number" &&
+		typeof limits.memoryWarningMB === "number" &&
+		typeof limits.memoryLimitMB === "number" &&
+		typeof limits.restartAfterExecutions === "number"
+	);
+}
 
 /**
  * Forcefully terminates a process.
@@ -74,7 +109,7 @@ export async function handleDaemonStop(): Promise<DaemonStopResult | MetaCommand
 		await new Promise((r) => setTimeout(r, STOP_POLL_INTERVAL_MS));
 	}
 
-	// Process is still alive after polling timeout �?force kill.
+	// Process is still alive after polling timeout; force kill.
 	try {
 		forceKill(state.pid);
 	} catch {
@@ -169,7 +204,13 @@ export async function handleDaemonStatus(): Promise<DaemonStatusResult | MetaCom
 	}
 
 	try {
-		const status = (await sendRequest(state.socketPath, "health", {})) as DaemonStatusResult["status"];
+		const status = await sendRequest(state.socketPath, "health", {});
+		if (!isDaemonHealthStatus(status)) {
+			return {
+				success: false,
+				error: { code: "DAEMON_UNREACHABLE", message: "Daemon returned an invalid health response" },
+			};
+		}
 		return { success: true, status };
 	} catch (err) {
 		return {

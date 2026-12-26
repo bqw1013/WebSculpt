@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { scanCommands } from "../../../../src/cli/engine/command-discovery/scanner.js";
 import type { ResolvedCommand } from "../../../../src/cli/engine/contract.js";
 import { getBuiltinCommandsDir } from "../../../../src/cli/engine/paths.js";
@@ -114,6 +114,23 @@ function fakeRegistry(commands: readonly ResolvedCommand[] = []): CommandRegistr
 		listAll: () => [...commands],
 		find: (domain, action) =>
 			commands.find((command) => command.manifest.domain === domain && command.manifest.action === action) ?? null,
+	};
+}
+
+function resolvedCommand(domain: string, action: string): ResolvedCommand {
+	return {
+		manifest: {
+			id: `${domain}-${action}`,
+			domain,
+			action,
+			description: `${domain} ${action}`,
+			runtime: "node",
+			requiresBrowser: false,
+			authRequired: "not-required",
+		},
+		commandPath: `/tmp/${domain}/${action}/command.js`,
+		source: "user",
+		runtime: "node",
 	};
 }
 
@@ -347,6 +364,23 @@ describe("scope show", () => {
 			message: "No scope configured in this directory. All commands are visible.",
 		});
 	});
+
+	it("marks each scoped command using the injected registry", async () => {
+		const root = await createTempDir("websculpt-scope-show-");
+		await writeScopeConfig(root, ["notes/save", "notes/missing", "shop/checkout"]);
+		const registry = fakeRegistry([resolvedCommand("notes", "save"), resolvedCommand("shop", "checkout")]);
+		const listAll = vi.spyOn(registry, "listAll");
+
+		await expect(handleScopeShow(registry, root)).resolves.toEqual({
+			success: true,
+			scopeCommands: [
+				{ command: "notes/save", valid: true },
+				{ command: "notes/missing", valid: false },
+				{ command: "shop/checkout", valid: true },
+			],
+		});
+		expect(listAll).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("scope mutation handlers", () => {
@@ -393,6 +427,24 @@ describe("scope mutation handlers", () => {
 			success: true,
 			message: "Removed 0 command(s) from scope.",
 		});
+	});
+
+	it("expands a domain from the injected registry in registry order", async () => {
+		const root = await createTempDir("websculpt-scope-handler-");
+		await writeScopeConfig(root, []);
+		const registry = fakeRegistry([
+			resolvedCommand("shop", "checkout"),
+			resolvedCommand("notes", "delete"),
+			resolvedCommand("notes", "save"),
+		]);
+		const listAll = vi.spyOn(registry, "listAll");
+
+		await expect(handleScopeAdd(registry, root, "notes")).resolves.toEqual({
+			success: true,
+			message: "Added 2 command(s) to scope.",
+		});
+		expect(await readScopeConfig(root)).toEqual({ commands: ["notes/delete", "notes/save"] });
+		expect(listAll).toHaveBeenCalledTimes(1);
 	});
 
 	it("reports NO_SCOPE_FOUND when mutating outside a scope", async () => {

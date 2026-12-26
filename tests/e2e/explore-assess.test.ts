@@ -84,6 +84,18 @@ describe("explore assess", () => {
 		expect(payload.audit?.missingHeadings).toEqual(["Protocol"]);
 	});
 
+	it("prints the generic audit error with exit 1 in human mode", async () => {
+		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
+		const { workspacePath } = await writeExploreWorkspace(workDir, { name: "incomplete-human" });
+		await writeFile(join(workspacePath, "trace.md"), incompleteTrace(), "utf8");
+
+		const result = await runCli(["explore", "assess", "incomplete-human"], homeDir, { cwd: workDir });
+
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout.trim()).toBe("EXPLORE_AUDIT_FAILED: Audit failed; missing headings: Protocol");
+		expect(result.stdout).not.toContain("Explore assessment failed");
+	});
+
 	it("returns NOT_FOUND with exit 1 for a missing workspace", async () => {
 		const { homeDir, workDir } = await createExploreTestDirs(tempDirs);
 

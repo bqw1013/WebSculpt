@@ -1,5 +1,5 @@
 import type { ValidationDetail } from "../../../../types/index.js";
-import { addValidationWarning } from "./manifest.js";
+import { addValidationWarning } from "./details.js";
 
 const EXPECTED_README_SECTIONS = ["## Description", "## Parameters", "## Usage"];
 const EXPECTED_CONTEXT_SECTIONS = [

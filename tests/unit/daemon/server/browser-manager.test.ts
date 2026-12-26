@@ -1,5 +1,20 @@
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const playwrightMocks = vi.hoisted(() => ({
+	connectOverCDP: vi.fn<(endpointUrl: string) => Promise<Browser>>(),
+}));
+
+vi.mock("playwright-core", async (importOriginal) => {
+	const actual = await importOriginal<Record<string, unknown>>();
+	return {
+		...actual,
+		chromium: {
+			...(actual.chromium as Record<string, unknown>),
+			connectOverCDP: playwrightMocks.connectOverCDP,
+		},
+	};
+});
 
 vi.mock("../../../../src/daemon/server/config/limits.js", () => ({
 	DAEMON_LIMITS: {
@@ -178,6 +193,35 @@ describe("browser connection lifecycle", () => {
 
 		await manager.closeBrowser();
 		expect(manager.getOpenPageCount()).toBe(0);
+	});
+});
+
+describe("default chromium connector", () => {
+	beforeEach(() => {
+		playwrightMocks.connectOverCDP.mockReset();
+	});
+
+	it("connects through chromium.connectOverCDP when no connector is injected", async () => {
+		const browser = createFakeBrowser();
+		playwrightMocks.connectOverCDP.mockResolvedValueOnce(browser);
+		const manager = createBrowserManager();
+
+		await expect(manager.getBrowser()).resolves.toBe(browser);
+		expect(playwrightMocks.connectOverCDP).toHaveBeenCalledTimes(1);
+		expect(playwrightMocks.connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9222");
+		expect(manager.isConnected()).toBe(true);
+		await manager.closeBrowser();
+	});
+
+	it("forwards a custom CDP endpoint to chromium.connectOverCDP when no connector is injected", async () => {
+		const browser = createFakeBrowser();
+		playwrightMocks.connectOverCDP.mockResolvedValueOnce(browser);
+		const manager = createBrowserManager({ cdpUrl: "http://127.0.0.1:9444" });
+
+		await expect(manager.getBrowser()).resolves.toBe(browser);
+		expect(playwrightMocks.connectOverCDP).toHaveBeenCalledTimes(1);
+		expect(playwrightMocks.connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9444");
+		await manager.closeBrowser();
 	});
 });
 

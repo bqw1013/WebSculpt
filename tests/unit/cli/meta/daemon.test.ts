@@ -142,6 +142,27 @@ describe("handleDaemonStop", () => {
 });
 
 describe("handleDaemonStatus", () => {
+	function healthyStatus() {
+		return {
+			pid: 1234,
+			uptime: 120,
+			healthy: true,
+			degraded: false,
+			browser: { connected: true, lazy: false, pages: 2 },
+			sessions: { active: 1, max: 20, total: 5 },
+			resources: { rssMB: 100, heapUsedMB: 30, heapTotalMB: 50 },
+			limits: {
+				commandTimeoutSec: 1200,
+				maxConcurrentSessions: 20,
+				maxTotalPages: 50,
+				memoryWarningMB: 400,
+				memoryLimitMB: 600,
+				memoryEmergencyMB: 1000,
+				restartAfterExecutions: 2000,
+			},
+		};
+	}
+
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
@@ -170,24 +191,7 @@ describe("handleDaemonStatus", () => {
 	});
 
 	it("returns status when daemon is running and healthy", async () => {
-		const mockStatus = {
-			pid: 1234,
-			uptime: 120,
-			healthy: true,
-			degraded: false,
-			browser: { connected: true, lazy: false, pages: 2 },
-			sessions: { active: 1, max: 20, total: 5 },
-			resources: { rssMB: 100, heapUsedMB: 30, heapTotalMB: 50 },
-			limits: {
-				commandTimeoutSec: 1200,
-				maxConcurrentSessions: 20,
-				maxTotalPages: 50,
-				memoryWarningMB: 400,
-				memoryLimitMB: 600,
-				memoryEmergencyMB: 1000,
-				restartAfterExecutions: 2000,
-			},
-		};
+		const mockStatus = healthyStatus();
 		vi.mocked(readDaemonState).mockResolvedValueOnce({ pid: 1234, socketPath: "/tmp/daemon.sock" });
 		vi.mocked(isProcessAlive).mockReturnValueOnce(true);
 		vi.mocked(sendRequest).mockResolvedValueOnce(mockStatus);
@@ -207,6 +211,43 @@ describe("handleDaemonStatus", () => {
 
 		expect(result.success).toBe(false);
 		expect("error" in result && result.error.code).toBe("DAEMON_UNREACHABLE");
+	});
+
+	const validStatus = healthyStatus();
+	const invalidResponses: Array<{ description: string; response: unknown }> = [
+		{ description: "undefined", response: undefined },
+		{ description: "null", response: null },
+		{ description: "a string", response: "healthy" },
+		{ description: "a number", response: 42 },
+		{ description: "an array", response: [] },
+		{ description: "an empty object", response: {} },
+		{ description: "a missing browser section", response: { ...validStatus, browser: undefined } },
+		{ description: "a null browser section", response: { ...validStatus, browser: null } },
+		{
+			description: "a non-numeric browser page count",
+			response: { ...validStatus, browser: { ...validStatus.browser, pages: "2" } },
+		},
+		{ description: "a non-boolean healthy flag", response: { ...validStatus, healthy: "yes" } },
+		{
+			description: "a non-numeric session count",
+			response: { ...validStatus, sessions: { ...validStatus.sessions, active: "1" } },
+		},
+		{ description: "a null resources section", response: { ...validStatus, resources: null } },
+		{
+			description: "a missing limits field",
+			response: { ...validStatus, limits: { ...validStatus.limits, maxTotalPages: undefined } },
+		},
+	];
+
+	it.each(invalidResponses)("returns DAEMON_UNREACHABLE for $description", async ({ response }) => {
+		vi.mocked(readDaemonState).mockResolvedValueOnce({ pid: 1234, socketPath: "/tmp/daemon.sock" });
+		vi.mocked(isProcessAlive).mockReturnValueOnce(true);
+		vi.mocked(sendRequest).mockResolvedValueOnce(response);
+
+		await expect(handleDaemonStatus()).resolves.toEqual({
+			success: false,
+			error: { code: "DAEMON_UNREACHABLE", message: "Daemon returned an invalid health response" },
+		});
 	});
 });
 

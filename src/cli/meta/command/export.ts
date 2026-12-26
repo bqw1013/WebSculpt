@@ -192,6 +192,10 @@ export async function exportCommandPackage(
  * The export package structure:
  *   <toDir>/index.json            — command list
  *   <toDir>/commands/<domain>/<action>/ — per-command assets
+ *
+ * @param registry - Command registry supplying the resolved command library
+ * @param identifiers - Domain, action, or domain/action identifiers to export
+ * @param options - Target directory and overwrite behavior
  */
 export async function handleCommandExport(
 	registry: CommandRegistry,

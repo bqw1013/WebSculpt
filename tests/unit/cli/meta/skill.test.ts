@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	handleSkillInstall,
@@ -116,6 +117,69 @@ describe("resolveSingleSkillSource", () => {
 		expect(() => resolveSingleSkillSource("missing")).toThrow(
 			expect.objectContaining({ code: "SKILL_SOURCE_NOT_FOUND" }),
 		);
+	});
+});
+
+describe("packaged built-in skill resolution", () => {
+	const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+	const packagedSkillsDir = path.join(repoRoot, "skills");
+	const tempDirs: string[] = [];
+
+	function enterProjectWithoutLocalSkills(): void {
+		const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "websculpt-skill-package-"));
+		tempDirs.push(projectDir);
+		expect(fs.existsSync(path.join(projectDir, "skills"))).toBe(false);
+		vi.spyOn(process, "cwd").mockReturnValue(projectDir);
+	}
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		for (const dir of tempDirs.splice(0)) {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("resolves all English built-in skills from the package when cwd has no skills directory", () => {
+		enterProjectWithoutLocalSkills();
+
+		const sources = resolveSkillSources("en");
+
+		expect(sources.map((source) => path.basename(source)).sort()).toEqual([
+			"websculpt-capture-en",
+			"websculpt-explore-en",
+			"websculpt-library-en",
+			"websculpt-maintain-en",
+			"websculpt-secret-en",
+		]);
+		for (const source of sources) {
+			expect(path.dirname(source)).toBe(packagedSkillsDir);
+			expect(fs.existsSync(path.join(source, "SKILL.md"))).toBe(true);
+		}
+	});
+
+	it("resolves all Chinese built-in skills from the package when cwd has no skills directory", () => {
+		enterProjectWithoutLocalSkills();
+
+		const sources = resolveSkillSources("zh");
+
+		expect(sources.map((source) => path.basename(source)).sort()).toEqual([
+			"websculpt-capture",
+			"websculpt-explore",
+			"websculpt-library",
+			"websculpt-maintain",
+			"websculpt-secret",
+		]);
+		for (const source of sources) {
+			expect(path.dirname(source)).toBe(packagedSkillsDir);
+			expect(fs.existsSync(path.join(source, "SKILL.md"))).toBe(true);
+		}
+	});
+
+	it("resolves a named built-in skill from the package when cwd has no skills directory", () => {
+		enterProjectWithoutLocalSkills();
+
+		expect(resolveSingleSkillSource("explore")).toBe(path.join(packagedSkillsDir, "websculpt-explore-en"));
+		expect(resolveSingleSkillSource("capture", "zh")).toBe(path.join(packagedSkillsDir, "websculpt-capture"));
 	});
 });
 

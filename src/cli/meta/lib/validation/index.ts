@@ -1,7 +1,8 @@
 import type { ValidationDetail } from "../../../../types/index.js";
 import { validateCommandCode } from "./code.js";
+import { addValidationError } from "./details.js";
 import { validateCommandDocs } from "./docs.js";
-import { addValidationError, validateManifestStructure } from "./manifest.js";
+import { validateManifestStructure } from "./manifest.js";
 
 /** Input for layered validation of a command source package. */
 export interface ValidateCommandSourceInput {

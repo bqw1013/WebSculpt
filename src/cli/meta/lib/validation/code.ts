@@ -2,7 +2,7 @@ import { builtinModules } from "node:module";
 import { declaredSecretFields, normalizeSecretsDeclaration } from "../../../../infra/secrets/declaration.js";
 import type { ValidationDetail } from "../../../../types/index.js";
 import { getExportContract, isJsBased, normalizeRuntime } from "../../../runtime/index.js";
-import { addValidationError } from "./manifest.js";
+import { addValidationError } from "./details.js";
 
 const TEMP_REF_REGEX = /\be\d+\b/g;
 const BROWSER_KEYWORDS = ["launch", "connect", "connectOverCDP", "newBrowser", "chrome-remote-interface"];

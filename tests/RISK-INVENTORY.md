@@ -76,29 +76,29 @@ baseline and final logs; they do not fail tests and remain unexplained.
 
 Pilot scope: `secret list`, `secret check`, `secret config show|set|clear`, and
 the declaration rendering shared with `command show` and the domain help trailer.
-Renderer unit tests own exact strings and predicate discrimination; integration
-tests own the handler plus the real config store and real service over an
-injected backend; E2E retains process wiring, serialization, exit codes, and
-explicit KeePassXC availability. Real KeePassXC backend behavior is owned by
+Renderer unit tests own exact strings; explicit output bindings are covered at
+the command call site; integration tests own the handler plus the real config
+store and real service over an injected backend; E2E retains process wiring,
+serialization, exit codes, and explicit KeePassXC availability. Real KeePassXC backend behavior is owned by
 `tests/integration/infra/secrets/keepassxc.test.ts`; E2E real-vault cases keep
 only process-level value.
 
 | Failure mode | Owner | Layer and collaboration | Assertion responsibility | Class | Retention rationale |
 | --- | --- | --- | --- | --- | --- |
-| Declaration group order, empty-group dash, malformed tolerance | `tests/unit/cli/output/renderers/secret.test.ts` (`formatSecretDeclarationLines`) | Pure formatter | Exact lines; non-array/non-string tolerance | Intentional cross-layer coverage | Consumers cannot prove the formatter itself; guarded separately below |
-| Command-show and help render the declaration, omit it when absent | `tests/unit/cli/output.test.ts` command-show cases; `tests/unit/cli/domains.test.ts` | Dispatcher + command renderer; Commander help | Section presence and required-before-optional order | Intentional cross-layer coverage | The shared formatter test cannot prove either consumer wires it |
-| Secret list line text and empty-list message | `tests/unit/cli/output/renderers/secret.test.ts` (`renderSecretList`) | Pure renderer | Exact human strings | Exact redundancy | Cheapest owner; no deeper collaborator needed for formatting |
-| Secret list human dispatch | `tests/unit/cli/output.test.ts` ("renders a secret list without field values") | `renderOutput` predicate registry | List result selects `renderSecretList` | Intentional cross-layer coverage | Predicate unit tests cannot prove registry registration or order |
+| Declaration group order, empty-group dash, malformed tolerance | `tests/unit/cli/output/formatters.test.ts` (`formatSecretDeclarationLines`) | Pure formatter | Exact lines; non-array/non-string tolerance | Intentional cross-layer coverage | Consumers cannot prove the formatter itself; guarded separately below |
+| Command-show and help render the declaration, omit it when absent | `tests/unit/cli/meta/command/render.test.ts` command-show cases; `tests/unit/cli/domains.test.ts` | Command renderer; Commander help | Section presence and required-before-optional order | Intentional cross-layer coverage | The shared formatter test cannot prove either consumer wires it |
+| Secret list line text and empty-list message | `tests/unit/cli/meta/secret/render.test.ts` (`renderSecretList`) | Pure renderer | Exact human strings | Exact redundancy | Cheapest owner; no deeper collaborator needed for formatting |
+| Secret list human dispatch | `tests/e2e/secret-list.test.ts` (human-format case) | CLI process + command-bound renderer | Secret list result reaches `renderSecretList` | Intentional cross-layer coverage | Proves the production call site binds the renderer in human mode |
 | Secret list ordering and field order | `tests/integration/cli/meta/secret.test.ts` ("renders sorted entries with field names as JSON") | Handler + real service + injected backend + JSON | Exact sorted entries, field order, no values | Expensive placement | Unit handler mock added no collaboration depth over this owner |
 | Secret list configuration/backend failure | `tests/integration/cli/meta/secret.test.ts` (corrupted); `tests/e2e/secret-list.test.ts` (not configured, corrupted, CLI unavailable) | Handler error translation; process serialization | `SECRETS_UNAVAILABLE`, exit 1 | Intentional cross-layer coverage | Integration adds the real config store; E2E adds process wiring |
 | Secret check requirements derivation | `tests/unit/cli/meta/secret.test.ts` (`buildSecretRequirements`) | Pure function | User-over-builtin dedupe, per-domain merge, required-only, skip optional-only, malformed declarations | Missing coverage | Pure logic belongs at the cheapest layer; no collaborator needed |
-| Secret check consults the full registry (scope bypass) | `tests/integration/cli/meta/secret.test.ts` (asserts `listAllCommands`); `tests/e2e/secret-check.test.ts` (empty scope) | Handler wiring; process | Registry consulted and command checked despite scope | Intentional cross-layer coverage | Integration proves the wiring; E2E proves the user-visible scope outcome |
+| Secret check consults the full registry (scope bypass) | `tests/integration/cli/meta/secret.test.ts` (asserts `registry.listAll`); `tests/e2e/secret-check.test.ts` (empty scope) | Handler wiring; process | Registry consulted and command checked despite scope | Intentional cross-layer coverage | Integration proves the wiring; E2E proves the user-visible scope outcome |
 | Secret check verifies a filtered domain without a declaration | `tests/integration/cli/meta/secret.test.ts`; `tests/e2e/secret-check.test.ts` | Real service over injected backend; real vault | Record verified for the positional domain | Intentional cross-layer coverage | Integration proves the requirements-to-backend path; E2E proves the real-vault outcome through the CLI |
 | Secret check invalid declaration | `tests/integration/cli/meta/secret.test.ts`; `tests/e2e/secret-check.test.ts` | Handler error translation; process | `VALIDATION_ERROR`, offending command, backend not read | Intentional cross-layer coverage | Integration proves the deeper error translation; E2E proves process serialization and exit |
 | Secret check result mapping (keep ok domains, `SECRET_NOT_FOUND`) | `tests/integration/cli/meta/secret.test.ts` ("keeps other results when one domain is missing") | Real service + render + exit code | Exact result entries and summary message | Exact redundancy | Covers rendering and exit, which the unit and JSON E2E cases did not uniquely add |
 | Secret check backend unavailable (probe throws / CLI missing) | `tests/e2e/secret-check.test.ts` (CLI unavailable); `tests/unit/infra/secrets/service.test.ts` (stops when unavailable) | Process error translation; service | `SECRETS_UNAVAILABLE`, no record results | Intentional cross-layer coverage | E2E proves real propagation; the service unit isolates the stop condition |
 | Secret check configuration failure before registry inspection | `tests/e2e/secret-check.test.ts` (corrupted); `tests/unit/infra/secrets/service.test.ts` (config hint) | Process; service | `SECRETS_UNAVAILABLE` | Intentional cross-layer coverage | E2E proves process error translation; the service unit owns the config hint |
-| Secret check human rendering (ready, per-domain ok, missing fields) | `tests/unit/cli/output/renderers/secret.test.ts`; `tests/integration/cli/meta/secret.test.ts` | Pure renderer; dispatcher | Exact lines including `missing (fields)` | Intentional cross-layer coverage | Renderer owns text; integration owns the dispatch route |
+| Secret check human rendering (ready, per-domain ok, missing fields) | `tests/unit/cli/meta/secret/render.test.ts`; `tests/integration/cli/meta/secret.test.ts` | Pure renderer; explicit output dispatch | Exact lines including `missing (fields)` | Intentional cross-layer coverage | Renderer owns text; integration owns the dispatch route |
 | Secret config show unconfigured (missing file or missing section) | `tests/unit/cli/meta/secret.test.ts`; `tests/integration/cli/meta/secret.test.ts`; `tests/unit/infra/secrets/config.test.ts` | Handler + real files; render; config reader | Result shape vs actionable message; missing section distinct from corrupted | Intentional cross-layer coverage | The handler case is the cheapest owner of the missing-section distinction |
 | Secret config show saved configuration | `tests/integration/cli/meta/secret.test.ts` ("renders a saved configuration") | Handler + real config file + render | Exact configuration lines | Exact redundancy | Same defect at a deeper layer than the removed handler equality |
 | Secret config show corrupted document or invalid structure | `tests/unit/cli/meta/secret.test.ts`; `tests/e2e/secret-config.test.ts` | Handler + real files; process | `SECRETS_UNAVAILABLE` for both invalid JSON and invalid `secrets` structure | Intentional cross-layer coverage | E2E asserts only the exit; the unit case owns the structure distinction |
@@ -117,7 +117,7 @@ Removed or merged in this pilot (each verified by defect injection):
 
 | Removed case | Former layer | Final owner |
 | --- | --- | --- |
-| `buildSecretRequirements` full-registry assertion | Unit (mocked service) | Integration `listAllCommands` assertion + E2E empty-scope check |
+| `buildSecretRequirements` full-registry assertion | Unit (mocked service) | Integration `registry.listAll` assertion + E2E empty-scope check |
 | Filtered domain without declaration | Unit (mocked service) | Integration filtered-domain + E2E filtered-domain |
 | Invalid declaration result | Unit (mocked service) | Integration `VALIDATION_ERROR` + E2E invalid declaration |
 | Keeps successful domains when one is missing | Unit (mocked service) | Integration "keeps other results when one domain is missing" |
@@ -129,9 +129,9 @@ Removed or merged in this pilot (each verified by defect injection):
 | Probe failure leaves the file unchanged | Unit handler | Integration probe-failure case |
 | `--no-verify` skips backend construction | Unit handler | Integration `--no-verify` write |
 | Clear idempotence and preservation | Unit handler | Integration idempotent clear + config-store unit + E2E invalid-section clear |
-| Dispatcher renders check failure with exit 1 | `output.test.ts` | Integration missing-domain case (render + exit) |
-| Dispatcher renders config-set confirmation | `output.test.ts` | Renderer `renderSecretConfigSet` + integration `--no-verify` |
-| E2E human secret list | E2E (real vault) | Renderer list lines + `output.test.ts` dispatch + integration sorted JSON |
+| Dispatcher renders check failure with exit 1 | Output-layer generic dispatch test | `renderSecretCheckFailureOutcome` unit test + integration missing-domain case (render + exit) |
+| Dispatcher renders config-set confirmation | Output-layer generic dispatch test | Renderer `renderSecretConfigSet` + integration `--no-verify` |
+| E2E human secret list | Earlier E2E suite | Coverage restored by `tests/e2e/secret-list.test.ts` human-format case; renderer lines + integration sorted JSON remain cheaper owners |
 | E2E empty-database list | E2E (real vault) | Renderer empty message + integration empty backend + keepassxc integration empty database |
 | E2E human check readiness | E2E (real vault) | Renderer `renderSecretCheckSuccess` + integration human check |
 | E2E missing required field of an existing record | E2E (real vault) | Renderer missing-field formatting + service unit field mapping + keepassxc integration missing field |
@@ -228,7 +228,7 @@ execution journeys live in the split E2E files and are recorded below.
 
 | Failure mode | Owner | Layer and collaboration | Assertion responsibility | Class | Retention rationale |
 | --- | --- | --- | --- | --- | --- |
-| Index generation, version recording, reuse, rebuild on user change, builtin drift, stale `appVersion`, corruption recovery, lazy eviction | Integration `loadRegistry` / `rebuildIndex` / `readIndex` tests | Real index file, real builtin/user command trees, injected roots | Written index contents, `generatedAt` transitions, cache eviction results | Expensive placement | Each scenario previously cost several CLI launches |
+| Index generation, version recording, reuse, rebuild on user change, builtin drift, stale `appVersion`, corruption recovery, lazy eviction | Integration `createCommandRegistry` / `rebuildIndex` / `readIndex` tests | Real index file, real builtin/user command trees, injected roots | Written index contents, `generatedAt` transitions, cache eviction results | Expensive placement | Each scenario previously cost several CLI launches |
 | Drift predicate details (field, order, runtime, shadowing) | Unit `hasBuiltinRegistryDrift` tests | Pure function | Every drift condition | Intentional cross-layer coverage | Cheapest owner of the predicate truth table |
 | Startup load through packaged paths, index generation on first invocation, rebuild after `command remove`, corruption recovery through the CLI, and `NOT_FOUND` when removing a command deleted behind the CLI's back | E2E `registry index` tests | Built CLI process | Representative process-level index journeys | Intentional cross-layer coverage | Only process-level owner of startup wiring and argv |
 | `command list`/`command domains` scope, domain, and `--all` composition, ordering, and human/JSON serialization | E2E `command-registry-list.test.ts` | Built CLI process over real scanned command trees | Exact visible set, ordering, domain filtering, human count header | Intentional cross-layer coverage | Only process-level owner of argv composition and output envelopes |

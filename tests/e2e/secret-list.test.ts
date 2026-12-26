@@ -14,6 +14,31 @@ import {
 
 const tempDirs = useSecretTempDirs();
 
+const FAKE_KEEPASSXC_SOURCE = [
+	'const path = require("node:path");',
+	"const command = path.basename(process.argv[1]);",
+	'if (command === "ls") {',
+	'	process.stdout.write("github\\nreddit\\n");',
+	"	process.exit(0);",
+	"}",
+	'if (command === "show") {',
+	"	const args = process.argv.slice(2);",
+	'	if (args.includes("--all")) {',
+	'		process.stdout.write("Title: entry\\nNotes: no otp configured\\n");',
+	"		process.exit(0);",
+	"	}",
+	"	const fields = [];",
+	"	for (let index = 0; index < args.length - 1; index++) {",
+	'		if (args[index] === "-a") fields.push(args[index + 1]);',
+	"	}",
+	"	const domain = args[args.length - 1];",
+	"	for (const field of fields) {",
+	'		process.stdout.write(field + "-" + domain + "\\n");',
+	"	}",
+	"	process.exit(0);",
+	"}",
+].join("\n");
+
 afterAll(async () => {
 	await disposeSharedVault();
 });
@@ -36,6 +61,21 @@ describe("secret list", () => {
 				{ domain: "reddit", fields: ["username", "password"] },
 			],
 		});
+	});
+
+	it("renders sorted domains and field names in human mode", async () => {
+		const homeDir = await createSecretTempDir(tempDirs);
+		const database = join(homeDir, "vault.kdbx");
+		const keyfile = join(homeDir, "vault.keyx");
+		await writeFile(database, "", "utf8");
+		await writeFile(keyfile, "", "utf8");
+		const { executable, env } = await installFakeKeepassxc(homeDir);
+		await writeSecretsConfig(homeDir, vaultConfig(database, keyfile, executable));
+
+		const result = await runCli(["secret", "list"], homeDir, { env });
+
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout.trim()).toBe("github: username, password\nreddit: username, password");
 	});
 
 	it("returns SECRETS_UNAVAILABLE when secrets are not configured", async () => {
@@ -78,3 +118,18 @@ describe("secret list", () => {
 		expect(payload.error?.code).toBe("SECRETS_UNAVAILABLE");
 	});
 });
+
+/**
+ * Installs a platform-neutral fake KeePassXC command backed by the Node executable.
+ *
+ * The preload only handles child invocations whose first argument is `ls` or `show`,
+ * leaving the CLI process itself untouched.
+ */
+async function installFakeKeepassxc(homeDir: string): Promise<{ executable: string; env: NodeJS.ProcessEnv }> {
+	const stubPath = join(homeDir, "fake-keepassxc.cjs");
+	await writeFile(stubPath, FAKE_KEEPASSXC_SOURCE, "utf8");
+	return {
+		executable: process.execPath,
+		env: { NODE_OPTIONS: `--require "${stubPath.replaceAll("\\", "/")}"` },
+	};
+}

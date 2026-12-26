@@ -6,6 +6,7 @@ import type {
 	CommandImportFailureResult,
 	CommandImportResult,
 	CommandImportSuccessResult,
+	CommandImportValidationFailureResult,
 } from "../../../../src/cli/meta/command/render.js";
 import type { ValidationDetail } from "../../../../src/types/index.js";
 
@@ -81,6 +82,14 @@ function importFailure(result: ImportHandlerResult): CommandImportFailureResult 
 	return result;
 }
 
+/** Narrows a handler result to a package validation failure with per-command details. */
+function importValidationFailure(result: ImportHandlerResult): CommandImportValidationFailureResult {
+	if (result.success || !("perCommandDetails" in result)) {
+		throw new Error("Expected a package validation failure with per-command details");
+	}
+	return result;
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(isLoadError).mockReturnValue(false);
@@ -123,11 +132,19 @@ describe("handleCommandImport package validation", () => {
 		vi.mocked(validateCommandSource).mockReturnValue([error]);
 
 		const result = await handleCommandImport({ from: pkgDir });
+		const failure = importValidationFailure(result);
+		const expectedPayload = {
+			success: false,
+			error: {
+				code: "VALIDATION_ERROR",
+				message: "Validation failed for 1 command(s)",
+				details: [error],
+			},
+			perCommandDetails: { "notes/save": [error] },
+		};
 
-		expect(result.success).toBe(false);
-		if (!result.success) {
-			expect(result.error.code).toBe("VALIDATION_ERROR");
-		}
+		expect(failure).toEqual(expectedPayload);
+		expect(JSON.parse(JSON.stringify(failure)) as unknown).toEqual(expectedPayload);
 		expect(planCommandInstallation).not.toHaveBeenCalled();
 		expect(installCommand).not.toHaveBeenCalled();
 		expect(rebuildIndex).not.toHaveBeenCalled();
