@@ -356,6 +356,12 @@ curl -i -N -m 10 \
 2. **Detach and re-attach the current session**: If warm-up does not help, rebuild only this explore's connection.
 3. **Ask the user to restart Chrome**: If the above fails, instruct the user to restart Chrome and re-enable remote debugging.
 
+### `attach` Repeatedly Crashes with Assertion Error (Stale Target)
+
+**Symptoms**: `playwright-cli attach` exits immediately after startup (e.g., hitting an assertion failure on a stale `service_worker` target). Changing the session name or retrying reproduces the crash and `playwright-cli list` stays `(no browsers)`, while Chrome itself and the CDP port remain healthy.
+
+**Remediation**: This state usually requires restarting Chrome to clear. Before restarting, check whether any other AI sessions (`playwright-cli list`) or the user are actively using the browser—if so, report the situation and let the user decide; restart Chrome and re-enable remote debugging only after confirming no one else is using it.
+
 ---
 
 ## 11. PowerShell Notes

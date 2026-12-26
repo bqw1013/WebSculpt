@@ -10,13 +10,14 @@
 |------|------|------------|---------|
 | `<domain>/auth-status` | 只读检测当前会话是否有效 | `{ loggedIn: boolean, account?: string }` | `account` 默认不返回（返回值会写入执行日志，避免 PII 泄露），仅调用方明确需要时返回；未登录正常返回 `loggedIn: false`，不抛错；失败分类优先看导航 HTTP 状态码（403 → `BLOCKED`、429 → `RATE_LIMITED`、5xx → `UPSTREAM_ERROR`）再判结构漂移，不可将异常或拦截冒充未登录；以互斥页面结构或官方状态 API（区分业务码）为准，不单靠 Cookie / title / URL 判登 |
 | `<domain>/login` | 建立或续期平台会话 | `{ loggedIn: true, account?: string }` | 先检测状态，已登录无论参数直接幂等返回（不填表、不等待、不读密码库）；判态不明或矛盾时抛 `DRIFT_DETECTED`，不盲目跳转填表；单次调用只做一次自动尝试，遇风控、验证码或需人工介入时转 `MANUAL_LOGIN_REQUIRED`，账密提交失败抛 `EXEC_FAILED`，不在命令内重试；同域 `login`/`logout` 由运行时自动串行 |
-| `<domain>/logout` | 服务端注销并清理本平台存储 | `{ loggedOut: true }` | 未登录或点击前会话已过期均按幂等成功返回并继续清理存储；清理失败必须抛错，不可返回虚假成功；不得登出 Google 等共享主账号（无法隔离时不提供 `logout`） |
+| `<domain>/logout` | 服务端注销并清理本平台存储 | `{ loggedOut: true }` | 未登录或点击前会话已过期均按幂等成功返回并继续清理存储；清理失败必须抛错，不可返回虚假成功；不得登出 Google 等共享主账号（无法隔离时不提供 `logout`；若确需提供，仅允许清理本域会话，并在文档与 manifest 中明确声明为本地登出、不注销主账号） |
 
 ## 2. 多方式登录参数约定
 
 同一平台同时提供多种登录入口时，统一通过 `--method` 与 `--wait` 控制命令面；仅有一条入口的平台可省略 `--method`。`auth-status` 与 `logout` 不接受这两个参数。
 
 - **`--method`（`string`，可选）**：取值限定为 `password` / `sso` / `sms` / `qr` / `email`，**不设 `auto`**。不传时使用 `manifest.json` 中声明的 `default`；一次调用只走一条路径，失败**禁止**自动 fallback 到其他方式。
+- **`--provider`（`string`，可选，仅对 `--method sso` 生效）**：同一平台提供多个第三方授权入口（如 `google` / `github` / `apple`）时使用，默认取 `manifest.json` 的 `default`；支持 `manual`（仅打开登录页由用户自选）。失败**禁止**自动切换其他 Provider；不支持的值抛 `INVALID_PARAM` 并列出 `supported providers: ...`。
 - **`--wait`（`type: "boolean"`）**：保持页面并等待人工完成验证，建议在命令层显式传 `timeoutMs: 300000`（5 分钟，覆盖引擎默认 120s）。**仅限真正需要人工输入凭据或过验证的场景**（人工输密码/2FA、验证码/滑块/人机校验、扫码、短信/邮件动态码、第三方 SSO 授权确认）；对这类方式，不带 `--wait` 时只打开登录页并返回 `MANUAL_LOGIN_REQUIRED` + `loginUrl`。
 - **凭据与错误处理**：
   - 多入口平台中，仅 `password` 依赖账密，其他方式不依赖，因此 `manifest.secrets` 应放进 `optional`，由命令按 `--method` 检查，避免非账密方式受密码库校验阻断。
@@ -38,8 +39,8 @@
 通用实现要点：
 
 - **表单与登出交互**：操作真实可见 UI——填表前先清空字段（防密码管理器自动填充）、将 `username` 视作不透明标识符、点击页面真实提交按钮（保留隐藏 CSRF）且不主动勾选 remember me；登出优先点击可见菜单项或从页面读取实时 `href`（不硬编码或拼接带会话 token 的 URL，也不写入日志或错误消息）；交互触发 POST 跳转时容忍导航中断，以最终状态复核为准。
-- **轻度拟人化**：账密填写与站点内登录/登出点击可加入轻度拟人化（总新增延迟控制在 2 秒内，适当随机停顿、移动鼠标、逐字输入），像真实用户即可；**严禁触碰第三方 SSO 授权页，也不在 `--wait` 人工路径下做任何自动鼠标/输入操作**。
-- **风控、弹窗与中间页**：风控元素存在不等于生效，以可见性和提交后状态为准；遇验证码/滑块/Cloudflare 即转 `MANUAL_LOGIN_REQUIRED`，不重试、不绕过。Cookie 同意条、引导/公告或可恢复的普通提示框、协议勾选、切换登录方式 Tab 等**常规 UI 交互应由代码自行处理**，不要当作人工介入轻易抛 `MANUAL_LOGIN_REQUIRED` 或拉起 `--wait`；表单校验错误、未知报错弹窗等非人工验证类失败应按实情抛 `EXEC_FAILED` / `DRIFT_DETECTED`（附页面提示文本）。`--wait` 轮询期间须容忍跨域/回调/拦截中间页（`checkAuthStatus` 返回 `null` 继续等待，不误判 `DRIFT_DETECTED`），并在文档中提示用户在 daemon 打开的同一页面完成操作。
+- **轻度拟人化与 SSO 边界**：账密填写与站点内登录/登出点击可加入轻度拟人化（2 秒上限仅计人为随机停顿，不压缩页面渲染、水合等功能性等待），像真实用户即可；SSO 触发新弹窗/页面时仅跟踪本次新开页面、不碰用户已有标签页，进入多账号选择、授权确认或 2FA 即转人工；**严禁触碰第三方授权页，也不在 `--wait` 人工路径下做任何自动鼠标/输入操作**。
+- **风控、弹窗与中间页**：风控元素存在不等于生效，以实际可见且阻断流程为准（如忽略后台常驻的不可见验证码 iframe）；遇验证码/滑块/Cloudflare 即转 `MANUAL_LOGIN_REQUIRED`，不重试、不绕过。Cookie 同意条、引导/公告或可恢复的普通提示框、协议勾选、切换登录方式 Tab 等**常规 UI 交互应由代码自行处理**，不要当作人工介入轻易抛 `MANUAL_LOGIN_REQUIRED` 或拉起 `--wait`；表单校验错误、未知报错弹窗等非人工验证类失败应按实情抛 `EXEC_FAILED` / `DRIFT_DETECTED`（附页面提示文本）。`--wait` 轮询期间须容忍跨域/回调/拦截中间页（`checkAuthStatus` 返回 `null` 继续等待，不误判 `DRIFT_DETECTED`），并在文档中提示用户在 daemon 打开的同一页面完成操作。
 
 以下给出常见认证命令骨架，其中 `checkAuthStatus` 为复用该平台 `auth-status` 逻辑的内部辅助函数（写在 `command.js` 内，不要跨命令 import `auth-status`）；SSO `login` 流程较直接，按前文契约组合即可。
 

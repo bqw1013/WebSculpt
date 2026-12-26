@@ -356,6 +356,12 @@ curl -i -N -m 10 \
 2. **detach + 重新 attach 当前 session**：预热无效时执行，只重建当前 explore 的连接。
 3. **请用户重启浏览器**：以上均无效时，告知用户重启 Chrome 并重新开启远程调试。
 
+### attach 反复断言崩溃（异常 target 残留）
+
+**症状**：`playwright-cli attach` 启动后立即退出（如在某个异常 `service_worker` target 上触发断言失败），更换 session 名或重试均复现，`playwright-cli list` 仍为 `(no browsers)`，但 Chrome 本身和 CDP 端口正常。
+
+**处置**：该状态通常只能通过重启浏览器清除。重启前须先确认是否有其他 AI 会话（检查 `playwright-cli list`）或用户本人正在使用浏览器——若有，告知现状由用户决定是否重启；确认无人使用后再重启浏览器并重新开启远程调试。
+
 ---
 
 ## 11. PowerShell 注意事项
