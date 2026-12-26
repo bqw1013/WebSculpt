@@ -12,6 +12,10 @@ export type LogEvent =
 	| "req_error"
 	| "browser_connect"
 	| "browser_disconnect"
+	| "page_reused"
+	| "page_adopted"
+	| "page_created"
+	| "page_discarded"
 	| "mem_high"
 	| "command_cleanup_failed";
 

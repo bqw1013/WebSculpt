@@ -19,6 +19,7 @@ import {
 	closeBrowser,
 	drainPagePool,
 	getBrowser,
+	POOLED_PAGE_URL,
 	releasePage,
 	withBrowser,
 } from "../../../../src/daemon/server/executor/browser-manager.js";
@@ -29,20 +30,31 @@ vi.mock("playwright-core", () => ({
 	},
 }));
 
-function mockPage(): Page {
+function mockPage(initialUrl = "about:blank"): Page {
+	let currentUrl = initialUrl;
+	let closed = false;
 	return {
-		goto: vi.fn().mockResolvedValue(undefined),
-		close: vi.fn().mockResolvedValue(undefined),
-		isClosed: vi.fn().mockReturnValue(false),
+		goto: vi.fn().mockImplementation(async (url: string) => {
+			currentUrl = url;
+		}),
+		close: vi.fn().mockImplementation(async () => {
+			closed = true;
+		}),
+		isClosed: vi.fn().mockImplementation(() => closed),
+		url: vi.fn().mockImplementation(() => currentUrl),
+		evaluate: vi.fn().mockResolvedValue(true),
 	} as unknown as Page;
 }
 
-function mockContext(): BrowserContext {
+function mockContext(existingPages: Page[] = []): BrowserContext {
+	const pages = [...existingPages];
 	return {
 		newPage: vi.fn().mockImplementation(async () => {
-			return mockPage();
+			const page = mockPage();
+			pages.push(page);
+			return page;
 		}),
-		pages: vi.fn().mockReturnValue([]),
+		pages: vi.fn().mockImplementation(() => pages),
 	} as unknown as BrowserContext;
 }
 
@@ -213,7 +225,7 @@ describe("page pool", () => {
 		expect(page).toBeDefined();
 	});
 
-	it("acquirePage reuses a released page", async () => {
+	it("acquirePage reuses a released page without a redundant navigation", async () => {
 		const ctx = mockContext();
 		const browser = mockBrowser([ctx]);
 		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
@@ -221,10 +233,30 @@ describe("page pool", () => {
 		await getBrowser();
 		const page = await acquirePage();
 		await releasePage(page);
+		vi.mocked(page.goto).mockClear();
+
 		const reused = await acquirePage();
 
 		expect(ctx.newPage).toHaveBeenCalledTimes(1);
 		expect(reused).toBe(page);
+		expect(page.goto).not.toHaveBeenCalled();
+	});
+
+	it("acquirePage skips a pooled page navigated away by the user without closing it", async () => {
+		const ctx = mockContext();
+		const browser = mockBrowser([ctx]);
+		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+
+		await getBrowser();
+		const page = await acquirePage();
+		await releasePage(page);
+		vi.mocked(page.url).mockReturnValue("https://example.com");
+
+		const fresh = await acquirePage();
+
+		expect(fresh).not.toBe(page);
+		expect(page.close).not.toHaveBeenCalled();
+		expect(ctx.newPage).toHaveBeenCalledTimes(2);
 	});
 
 	it("acquirePage discards closed pages", async () => {
@@ -241,21 +273,62 @@ describe("page pool", () => {
 		expect(ctx.newPage).toHaveBeenCalledTimes(2);
 	});
 
-	it("acquirePage discards unresponsive pages and creates a new one", async () => {
+	it("acquirePage discards unresponsive pooled pages and creates a new one", async () => {
 		const ctx = mockContext();
 		const browser = mockBrowser([ctx]);
 		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
 
 		await getBrowser();
 		const page = await acquirePage();
-		vi.mocked(page.goto).mockRejectedValue(new Error("Navigation failed"));
 		await releasePage(page);
+		vi.mocked(page.evaluate).mockRejectedValueOnce(new Error("Target crashed"));
+		vi.mocked(page.close).mockRejectedValueOnce(new Error("Close failed"));
 
-		await acquirePage();
+		const replacement = await acquirePage();
+		expect(replacement).not.toBe(page);
+		expect(page.close).toHaveBeenCalled();
 		expect(ctx.newPage).toHaveBeenCalledTimes(2);
 	});
 
-	it("releasePage navigates to about:blank before returning to pool", async () => {
+	it("acquirePage adopts idle WebSculpt-marked tabs from context.pages and ignores other tabs", async () => {
+		const userBlank = mockPage("about:blank");
+		const userSite = mockPage("https://example.com");
+		const orphanPooled = mockPage(POOLED_PAGE_URL);
+		const ctx = mockContext([userBlank, userSite, orphanPooled]);
+		const browser = mockBrowser([ctx]);
+		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+
+		await getBrowser();
+		const acquired = await acquirePage();
+
+		expect(acquired).toBe(orphanPooled);
+		expect(ctx.newPage).not.toHaveBeenCalled();
+	});
+
+	it("concurrent acquirePage calls do not adopt the same idle tab twice", async () => {
+		const orphanPooled = mockPage(POOLED_PAGE_URL);
+		let resolveAlive: ((value: boolean) => void) | undefined;
+		vi.mocked(orphanPooled.evaluate).mockReturnValue(
+			new Promise<boolean>((resolve) => {
+				resolveAlive = resolve;
+			}),
+		);
+		const ctx = mockContext([orphanPooled]);
+		const browser = mockBrowser([ctx]);
+		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+
+		await getBrowser();
+		const first = acquirePage();
+		const second = acquirePage();
+		resolveAlive?.(true);
+
+		const [p1, p2] = await Promise.all([first, second]);
+		expect(p1).toBe(orphanPooled);
+		expect(p2).not.toBe(orphanPooled);
+		expect(ctx.newPage).toHaveBeenCalledTimes(1);
+	});
+
+	it("releasePage navigates to POOLED_PAGE_URL before returning to pool", async () => {
 		const ctx = mockContext();
 		const browser = mockBrowser([ctx]);
 		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
@@ -264,7 +337,22 @@ describe("page pool", () => {
 		const page = await acquirePage();
 		await releasePage(page);
 
-		expect(page.goto).toHaveBeenCalledWith("about:blank", { timeout: 5000 });
+		expect(page.goto).toHaveBeenCalledWith(POOLED_PAGE_URL, { timeout: 5000 });
+	});
+
+	it("releasePage closes page if navigation to POOLED_PAGE_URL fails", async () => {
+		const ctx = mockContext();
+		const browser = mockBrowser([ctx]);
+		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+
+		await getBrowser();
+		const page = await acquirePage();
+		vi.mocked(page.goto).mockRejectedValueOnce(new Error("Navigation failed"));
+		await releasePage(page);
+
+		expect(page.close).toHaveBeenCalled();
+		await acquirePage();
+		expect(ctx.newPage).toHaveBeenCalledTimes(2);
 	});
 
 	it("releasePage closes page when pool is at capacity", async () => {
@@ -296,26 +384,74 @@ describe("page pool", () => {
 		expect(extra.close).toHaveBeenCalled();
 	});
 
-	it("drainPagePool closes all pooled pages", async () => {
+	it("drainPagePool closes pooled and orphaned WebSculpt pages without closing active or user pages", async () => {
+		const userPage = mockPage("about:blank");
+		const orphanPage = mockPage(POOLED_PAGE_URL);
+		const ctxPages: Page[] = [userPage];
+		const ctx = mockContext(ctxPages);
+		vi.mocked(ctx.pages).mockImplementation(() => ctxPages);
+		vi.mocked(ctx.newPage).mockImplementation(async () => {
+			const page = mockPage();
+			ctxPages.push(page);
+			return page;
+		});
+		const browser = mockBrowser([ctx]);
+		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+
+		await getBrowser();
+		const activePage = await acquirePage();
+		const pooledPage = await acquirePage();
+		await releasePage(pooledPage);
+		// Simulate an unowned idle WebSculpt tab present in the browser context.
+		ctxPages.push(orphanPage);
+
+		await drainPagePool();
+
+		expect(pooledPage.close).toHaveBeenCalled();
+		expect(orphanPage.close).toHaveBeenCalled();
+		expect(activePage.close).not.toHaveBeenCalled();
+		expect(userPage.close).not.toHaveBeenCalled();
+	});
+
+	it("drainPagePool does not close a pooled page navigated away by the user", async () => {
 		const ctx = mockContext();
 		const browser = mockBrowser([ctx]);
 		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
 
 		await getBrowser();
-		const pages: Page[] = [];
-		for (let i = 0; i < 3; i++) {
-			const p = await acquirePage();
-			pages.push(p);
-		}
-		for (const p of pages) {
-			await releasePage(p);
-		}
+		const page = await acquirePage();
+		await releasePage(page);
+		vi.mocked(page.url).mockReturnValue("https://example.com");
 
 		await drainPagePool();
 
-		for (const p of pages) {
-			expect(p.close).toHaveBeenCalled();
-		}
+		expect(page.close).not.toHaveBeenCalled();
+	});
+
+	it("acquirePage does not adopt a page currently being closed by drainPagePool", async () => {
+		const orphanPage = mockPage(POOLED_PAGE_URL);
+		let finishClose: (() => void) | undefined;
+		vi.mocked(orphanPage.close).mockImplementation(
+			() =>
+				new Promise<void>((resolve) => {
+					finishClose = () => {
+						vi.mocked(orphanPage.isClosed).mockReturnValue(true);
+						resolve();
+					};
+				}),
+		);
+		const ctx = mockContext([orphanPage]);
+		const browser = mockBrowser([ctx]);
+		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+
+		await getBrowser();
+		const draining = drainPagePool();
+		const acquired = await acquirePage();
+		finishClose?.();
+		await draining;
+
+		expect(acquired).not.toBe(orphanPage);
+		expect(ctx.newPage).toHaveBeenCalledTimes(1);
 	});
 
 	it("closeBrowser drains the pool", async () => {

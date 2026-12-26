@@ -2,10 +2,76 @@ import { type Browser, chromium, type Page } from "playwright-core";
 import { DAEMON_LIMITS } from "../config/limits.js";
 import { logEvent } from "../observability/logger.js";
 
+/**
+ * Marker URL for idle pages owned by WebSculpt.
+ * Using a distinct fragment on `about:blank` lets a new daemon safely adopt
+ * leftover idle tabs after an ungraceful restart without touching user tabs,
+ * and lets `acquirePage` detect if the user navigated an idle tab elsewhere.
+ */
+export const POOLED_PAGE_URL = "about:blank#websculpt";
+
+const PAGE_LIVENESS_TIMEOUT_MS = 2000;
+
 let cachedBrowser: Browser | null = null;
 let connectingPromise: Promise<Browser> | null = null;
 let hasEverConnected = false;
 const pagePool: Page[] = [];
+const inUsePages = new Set<Page>();
+
+function pruneClosedInUsePages(): void {
+	for (const page of inUsePages) {
+		if (page.isClosed()) {
+			inUsePages.delete(page);
+		}
+	}
+}
+
+async function isPageAlive(page: Page): Promise<boolean> {
+	if (page.isClosed()) {
+		return false;
+	}
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		// Observe rejections on evaluate so a late TargetClosedError after timeout
+		// cannot surface as an unhandledRejection.
+		const evalPromise = page.evaluate(() => true).catch(() => false);
+		const timeoutPromise = new Promise<boolean>((resolve) => {
+			timer = setTimeout(() => resolve(false), PAGE_LIVENESS_TIMEOUT_MS);
+		});
+		const alive = await Promise.race([evalPromise, timeoutPromise]);
+		return alive === true && !page.isClosed();
+	} finally {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
+	}
+}
+
+/**
+ * Claims an idle candidate synchronously, verifies liveness, and closes it on
+ * failure. Returns true when the page is claimed and ready for use.
+ */
+async function tryClaimIdlePage(
+	page: Page,
+	discardReason: "unresponsive" | "adopted_unresponsive",
+	discarded: Set<Page>,
+): Promise<boolean> {
+	// Claim synchronously before awaiting liveness so concurrent acquires or
+	// drainPagePool cannot touch the same tab.
+	inUsePages.add(page);
+	if (await isPageAlive(page)) {
+		return true;
+	}
+	discarded.add(page);
+	await page.close().catch(() => {});
+	inUsePages.delete(page);
+	logEvent("WARN", "page_discarded", {
+		reason: discardReason,
+		pool_size: pagePool.length,
+		open_pages: getOpenPageCount(),
+	});
+	return false;
+}
 
 /**
  * Returns an active Browser connected over Chrome DevTools Protocol.
@@ -88,8 +154,8 @@ export function getOpenPageCount(): number {
 
 /**
  * Acquires a page for command execution.
- * Reuses a pooled page when available, or creates a new one.
- * Pooled pages are reset to about:blank before reuse.
+ * Reuses a pooled page when available, adopts an idle WebSculpt-marked tab
+ * left in the browser context (e.g. after a daemon restart), or creates a new one.
  */
 export async function acquirePage(): Promise<Page> {
 	const browser = cachedBrowser;
@@ -102,56 +168,124 @@ export async function acquirePage(): Promise<Page> {
 		throw new Error("Browser has no default context available");
 	}
 
+	pruneClosedInUsePages();
+
+	const discarded = new Set<Page>();
+
 	while (pagePool.length > 0) {
 		const page = pagePool.pop();
 		if (!page || page.isClosed()) {
 			continue;
 		}
-		try {
-			await page.goto("about:blank", { timeout: 5000 });
+		if (page.url() !== POOLED_PAGE_URL) {
+			// The user navigated this idle tab elsewhere; drop it without hijacking.
+			logEvent("INFO", "page_discarded", { reason: "url_changed", pool_size: pagePool.length });
+			continue;
+		}
+		if (await tryClaimIdlePage(page, "unresponsive", discarded)) {
+			logEvent("DEBUG", "page_reused", { pool_size: pagePool.length, in_use: inUsePages.size });
 			return page;
-		} catch {
-			await page.close().catch(() => {});
 		}
 	}
 
-	return context.newPage();
+	const pooledSet = new Set(pagePool);
+	for (const candidate of context.pages()) {
+		if (candidate.isClosed() || inUsePages.has(candidate) || pooledSet.has(candidate) || discarded.has(candidate)) {
+			continue;
+		}
+		if (candidate.url() !== POOLED_PAGE_URL) {
+			continue;
+		}
+		if (await tryClaimIdlePage(candidate, "adopted_unresponsive", discarded)) {
+			logEvent("INFO", "page_adopted", { in_use: inUsePages.size, open_pages: getOpenPageCount() });
+			return candidate;
+		}
+	}
+
+	const page = await context.newPage();
+	inUsePages.add(page);
+	logEvent("INFO", "page_created", {
+		pool_size: pagePool.length,
+		in_use: inUsePages.size,
+		open_pages: getOpenPageCount(),
+	});
+	return page;
 }
 
 /**
  * Releases a page back to the pool after command execution.
- * The page is navigated to about:blank to clear renderer state.
- * If the pool is at capacity, the page is closed instead.
+ * The page is navigated to {@link POOLED_PAGE_URL} to clear renderer state and
+ * mark it as an idle WebSculpt tab. If the pool is at capacity, the page is
+ * closed instead.
  */
 export async function releasePage(page: Page): Promise<void> {
 	if (page.isClosed()) {
+		inUsePages.delete(page);
 		return;
 	}
 
 	try {
-		await page.goto("about:blank", { timeout: 5000 });
+		await page.goto(POOLED_PAGE_URL, { timeout: 5000 });
 	} catch {
 		await page.close().catch(() => {});
+		inUsePages.delete(page);
+		logEvent("WARN", "page_discarded", { reason: "release_reset_failed", pool_size: pagePool.length });
 		return;
 	}
 
 	if (pagePool.length < DAEMON_LIMITS.maxConcurrentSessions) {
 		pagePool.push(page);
+		inUsePages.delete(page);
 	} else {
 		await page.close().catch(() => {});
+		inUsePages.delete(page);
 	}
 }
 
 /**
- * Closes all pooled pages and empties the pool.
+ * Closes all pooled pages (including any unowned idle WebSculpt-marked tabs in
+ * the default context) and empties the pool.
  */
 export async function drainPagePool(): Promise<void> {
+	pruneClosedInUsePages();
 	const pages = pagePool.splice(0, pagePool.length);
+	const toClose = new Set<Page>();
+
 	for (const page of pages) {
-		if (!page.isClosed()) {
-			await page.close().catch(() => {});
+		// Skip tabs the user navigated away from POOLED_PAGE_URL so drain never closes user tabs.
+		if (!page.isClosed() && page.url() === POOLED_PAGE_URL) {
+			toClose.add(page);
 		}
 	}
+
+	if (cachedBrowser?.isConnected()) {
+		const context = cachedBrowser.contexts()[0];
+		if (context) {
+			for (const candidate of context.pages()) {
+				if (!candidate.isClosed() && !inUsePages.has(candidate) && candidate.url() === POOLED_PAGE_URL) {
+					toClose.add(candidate);
+				}
+			}
+		}
+	}
+
+	// Claim synchronously before awaiting close so concurrent acquirePage calls
+	// cannot adopt a tab that is already being drained.
+	for (const page of toClose) {
+		inUsePages.add(page);
+	}
+
+	await Promise.all(
+		[...toClose].map(async (page) => {
+			try {
+				if (!page.isClosed()) {
+					await page.close().catch(() => {});
+				}
+			} finally {
+				inUsePages.delete(page);
+			}
+		}),
+	);
 }
 
 /**
@@ -159,6 +293,7 @@ export async function drainPagePool(): Promise<void> {
  */
 export async function closeBrowser(): Promise<void> {
 	await drainPagePool();
+	inUsePages.clear();
 	if (cachedBrowser) {
 		await cachedBrowser.close().catch(() => {});
 		logEvent("WARN", "browser_disconnect");
