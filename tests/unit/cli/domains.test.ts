@@ -18,6 +18,7 @@ vi.mock("../../../src/cli/output/formatters.js", async (importOriginal) => {
 import { registerDomainCommands } from "../../../src/cli/domains.js";
 import type { ResolvedCommand } from "../../../src/cli/engine/contract.js";
 import { executeCommand } from "../../../src/cli/engine/execution/orchestrator.js";
+import type { CommandRegistry } from "../../../src/cli/engine/registry.js";
 import { listScopedCommands } from "../../../src/cli/engine/scope.js";
 import { printJson } from "../../../src/cli/output/formatters.js";
 
@@ -48,11 +49,21 @@ function failure(error: Record<string, unknown>) {
 	};
 }
 
+function registryWith(command: ResolvedCommand): CommandRegistry {
+	return {
+		listAll: () => [command],
+		find: (domain, action) =>
+			command.manifest.domain === domain && command.manifest.action === action ? command : null,
+	};
+}
+
 function buildProgram(parameters: CommandParameter[], secrets?: SecretsDeclaration): Command {
-	vi.mocked(listScopedCommands).mockReturnValue([resolved(parameters, secrets)]);
+	const command = resolved(parameters, secrets);
+	const registry = registryWith(command);
+	vi.mocked(listScopedCommands).mockImplementation((receivedRegistry) => receivedRegistry.listAll());
 	const program = new Command();
 	program.option("-f, --format <format>", "Output format", "human");
-	registerDomainCommands(program);
+	registerDomainCommands(program, registry);
 	return program;
 }
 

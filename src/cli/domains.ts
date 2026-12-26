@@ -4,6 +4,7 @@ import type { CommandParameter, CommandRuntime } from "../types/index.js";
 import { effectiveParameterType } from "../types/index.js";
 import type { ResolvedCommand } from "./engine/contract.js";
 import { executeCommand } from "./engine/execution/orchestrator.js";
+import type { CommandRegistry } from "./engine/registry.js";
 import { listScopedCommands } from "./engine/scope.js";
 import { formatSecretDeclarationLines, printJson } from "./output/formatters.js";
 import { RUNTIME_SYSTEM_PREREQUISITES } from "./runtime/index.js";
@@ -126,9 +127,12 @@ function buildHelpText(command: ResolvedCommand): string {
  * Loads all domain commands from the registry, mounts them onto the Commander
  * program, maps manifest parameters to CLI options, and wires action execution
  * through the executor.
+ *
+ * @param program - Root CLI program receiving the domain commands
+ * @param registry - Command registry supplying the resolved commands
  */
-export function registerDomainCommands(program: Command): void {
-	const commands = listScopedCommands(process.cwd());
+export function registerDomainCommands(program: Command, registry: CommandRegistry): void {
+	const commands = listScopedCommands(registry, process.cwd());
 	const domainMap = groupCommandsByDomain(commands);
 
 	for (const [domain, domainCommands] of domainMap) {

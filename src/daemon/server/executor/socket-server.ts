@@ -7,19 +7,21 @@ import {
 	splitLines,
 } from "../../shared/protocol.js";
 import { DAEMON_LIMITS } from "../config/limits.js";
-import { getOpenPageCount, isBrowserConnected, isBrowserLazy } from "./browser-manager.js";
+import type { BrowserManager } from "./browser-manager.js";
 import { createExecutionCancellation, type ExecutionCancellation } from "./execution-cancellation.js";
 import {
 	createDrainState,
+	createRunRequestHandler,
 	getActiveSessions,
 	getExecutionCount,
-	handleRunRequest,
-	type RunRequestHandlerOptions,
 } from "./run-request-handler.js";
 
 export { getActiveSessions, getExecutionCount } from "./run-request-handler.js";
 
+/** Options for creating a daemon socket server. */
 export interface SocketServerOptions {
+	/** Browser manager used for capacity checks, health, and command execution. */
+	browserManager: BrowserManager;
 	onStop?: () => void;
 	onActivity?: () => void;
 	isRestartPending?: () => boolean;
@@ -29,13 +31,13 @@ export interface SocketServerOptions {
 let startupTime = Date.now();
 
 async function handleHealthRequest(requestId: number, options: SocketServerOptions): Promise<SocketResponse> {
-	// Use isBrowserConnected to avoid triggering a lazy connection on health checks.
-	const connected = isBrowserConnected();
-	const lazy = isBrowserLazy();
+	// Use isConnected to avoid triggering a lazy connection on health checks.
+	const connected = options.browserManager.isConnected();
+	const lazy = options.browserManager.isLazy();
 	let pages = 0;
 	if (connected) {
 		try {
-			pages = getOpenPageCount();
+			pages = options.browserManager.getOpenPageCount();
 		} catch {
 			pages = 0;
 		}
@@ -80,13 +82,17 @@ function requestIdOf(req: SocketRequest): number {
  * every active run through the disconnect channel. Health and stop requests
  * never enter that index.
  */
-export function createSocketServer(socketPath: string, options: SocketServerOptions = {}): Server {
+export function createSocketServer(socketPath: string, options: SocketServerOptions): Server {
 	startupTime = Date.now();
 	const drainState = createDrainState();
-	const runOptions: RunRequestHandlerOptions = {
-		isRestartPending: options.isRestartPending,
-		onRestartDrain: () => options.onStop?.(),
-	};
+	const runHandler = createRunRequestHandler(
+		{
+			browserManager: options.browserManager,
+			isRestartPending: options.isRestartPending,
+			onRestartDrain: () => options.onStop?.(),
+		},
+		drainState,
+	);
 
 	const server = createServer((socket: Socket) => {
 		let buffer = "";
@@ -110,7 +116,7 @@ export function createSocketServer(socketPath: string, options: SocketServerOpti
 			}
 			const cancellation = createExecutionCancellation({ onDisconnect: connectionAbort.signal });
 			activeRuns.set(requestId, cancellation);
-			handleRunRequest(req, runOptions, drainState, requestId, cancellation)
+			runHandler(req, requestId, cancellation)
 				.then(writeResponse)
 				.catch((err: Error) => {
 					writeResponse({ id: requestId, error: { message: err.message, code: "INTERNAL_ERROR" } });

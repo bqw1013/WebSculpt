@@ -2,7 +2,7 @@ import { access, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promise
 import { basename, join } from "node:path";
 import type { Command } from "commander";
 import type { ResolvedCommand } from "../../engine/contract.js";
-import { listAllCommands } from "../../engine/registry.js";
+import type { CommandRegistry } from "../../engine/registry.js";
 import { renderOutput } from "../../output/index.js";
 import type { MetaCommandError } from "../../output/types.js";
 import { type CommandExportResult, renderExportResult } from "./render.js";
@@ -15,8 +15,11 @@ import { type CommandExportResult, renderExportResult } from "./render.js";
  * - `<domain>` → all resolved commands in that domain.
  * - `<domain>/<action>` → the single resolved command.
  * - Mixed identifiers → union of all matches.
+ *
+ * @param identifiers - Domain, action, or domain/action identifiers to match
+ * @param all - Resolved commands available for export
  */
-function resolveExportCommands(identifiers: string[], all: ResolvedCommand[] = listAllCommands()): ResolvedCommand[] {
+function resolveExportCommands(identifiers: string[], all: ResolvedCommand[]): ResolvedCommand[] {
 	if (identifiers.length === 0) {
 		return all;
 	}
@@ -78,13 +81,14 @@ export interface ExportCommandPackageOptions {
 /**
  * Writes a portable export package for the given commands.
  *
- * When `allCommands` is omitted the resolved command library (user commands
- * taking precedence over builtins) supplies the identifier matches.
+ * @param identifiers - Domain, action, or domain/action identifiers to export
+ * @param options - Target directory and overwrite behavior
+ * @param allCommands - Resolved command library used to match identifiers
  */
 export async function exportCommandPackage(
 	identifiers: string[],
 	options: ExportCommandPackageOptions,
-	allCommands?: ResolvedCommand[],
+	allCommands: ResolvedCommand[],
 ): Promise<CommandExportResult | MetaCommandError> {
 	try {
 		const targetDir = options.to;
@@ -190,20 +194,21 @@ export async function exportCommandPackage(
  *   <toDir>/commands/<domain>/<action>/ — per-command assets
  */
 export async function handleCommandExport(
+	registry: CommandRegistry,
 	identifiers: string[],
 	options: ExportCommandPackageOptions,
 ): Promise<CommandExportResult | MetaCommandError> {
-	return await exportCommandPackage(identifiers, options);
+	return await exportCommandPackage(identifiers, options, registry.listAll());
 }
 
 /** Registers the `export` sub-command on the given command group. */
-export function registerExport(group: Command, format: () => "human" | "json"): void {
+export function registerExport(group: Command, format: () => "human" | "json", registry: CommandRegistry): void {
 	group
 		.command("export [identifiers...]")
 		.description("Export resolved commands to a portable directory package")
 		.requiredOption("--to <dir>", "Target directory for the export package")
 		.option("--force", "Overwrite non-empty target directory")
 		.action(async (identifiers: string[], options: { to: string; force?: boolean }) => {
-			renderOutput(await handleCommandExport(identifiers, options), format(), renderExportResult);
+			renderOutput(await handleCommandExport(registry, identifiers, options), format(), renderExportResult);
 		});
 }

@@ -2,19 +2,27 @@ import { access, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Command } from "commander";
 import type { CommandRuntime } from "../../../types/index.js";
-import { findCommand } from "../../engine/registry.js";
+import type { CommandRegistry } from "../../engine/registry.js";
 import { renderOutput } from "../../output/index.js";
 import type { MetaCommandError } from "../../output/types.js";
 import { RUNTIME_SYSTEM_PREREQUISITES } from "../../runtime/index.js";
 import { type CommandShowResult, renderShowResult } from "./render.js";
 
-/** Displays details for a specific command. */
+/**
+ * Displays details for a specific command.
+ *
+ * @param registry - Command registry used to resolve the command
+ * @param domain - Manifest domain of the command
+ * @param action - Manifest action of the command
+ * @param includeReadme - Whether to include README content when present
+ */
 export async function handleCommandShow(
+	registry: CommandRegistry,
 	domain: string,
 	action: string,
 	includeReadme = false,
 ): Promise<CommandShowResult | MetaCommandError> {
-	const resolved = findCommand(domain, action);
+	const resolved = registry.find(domain, action);
 	if (!resolved) {
 		return {
 			success: false,
@@ -82,12 +90,16 @@ export async function handleCommandShow(
 }
 
 /** Registers the `show` sub-command on the given command group. */
-export function registerShow(group: Command, format: () => "human" | "json"): void {
+export function registerShow(group: Command, format: () => "human" | "json", registry: CommandRegistry): void {
 	group
 		.command("show <domain> <action>")
 		.description("Show extension command details")
 		.option("--include-readme", "Include README.md content in the output")
 		.action(async (domain: string, action: string, options: { includeReadme?: boolean }) => {
-			renderOutput(await handleCommandShow(domain, action, options.includeReadme), format(), renderShowResult);
+			renderOutput(
+				await handleCommandShow(registry, domain, action, options.includeReadme),
+				format(),
+				renderShowResult,
+			);
 		});
 }

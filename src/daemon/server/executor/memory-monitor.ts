@@ -1,7 +1,6 @@
 import { DAEMON_LIMITS } from "../config/limits.js";
 import { logEvent } from "../observability/logger.js";
 import { recordPeakPages, recordPeakRss } from "../observability/metrics.js";
-import { getOpenPageCount } from "./browser-manager.js";
 
 const MEMORY_CHECK_INTERVAL_MS = 60_000;
 
@@ -44,8 +43,16 @@ export function setRestartPending(value: boolean): void {
  * Triggers cleanup, degraded, drain, and emergency states based on configured thresholds.
  * A normal restart requires consecutive over-limit samples so a transient
  * serialization spike cannot force a new browser authorization cycle.
+ *
+ * @param onEmergency Called when RSS reaches the emergency threshold.
+ * @param onMemoryPressure Optional cleanup callback for warning-level pressure.
+ * @param getOpenPageCount Optional source for the sampled open page count.
  */
-export function startMemoryMonitoring(onEmergency: () => void, onMemoryPressure?: () => void | Promise<void>): void {
+export function startMemoryMonitoring(
+	onEmergency: () => void,
+	onMemoryPressure?: () => void | Promise<void>,
+	getOpenPageCount?: () => number,
+): void {
 	if (memoryCheckTimer) {
 		return;
 	}
@@ -66,7 +73,7 @@ export function startMemoryMonitoring(onEmergency: () => void, onMemoryPressure?
 			array_buffers_mb: toMB(memory.arrayBuffers),
 		};
 		recordPeakRss(rssMB);
-		recordPeakPages(getOpenPageCount());
+		recordPeakPages(getOpenPageCount?.() ?? 0);
 
 		if (rssMB >= DAEMON_LIMITS.memoryEmergencyMB) {
 			stopped = true;

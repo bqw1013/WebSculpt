@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import type { CommandRegistry } from "../engine/registry.js";
 import { registerCaptureMeta } from "./capture/index.js";
 import { registerCommandMeta } from "./command/index.js";
 import { registerConfigMeta } from "./config.js";
@@ -20,14 +21,19 @@ export const META_COMMAND_NAMES = new Set([
 	"secret",
 ]);
 
-/** Registers all meta commands (command, config, daemon, skill, capture, scope, explore, secret) on the given program. */
-export function registerMetaCommands(program: Command): void {
-	registerCommandMeta(program);
+/**
+ * Registers all meta commands (command, config, daemon, skill, capture, scope, explore, secret) on the given program.
+ *
+ * @param program - Root CLI program receiving the meta commands
+ * @param registry - Command registry shared with commands that inspect the command library
+ */
+export function registerMetaCommands(program: Command, registry: CommandRegistry): void {
+	registerCommandMeta(program, registry);
 	registerConfigMeta(program);
 	registerDaemonMeta(program);
 	registerSkillMeta(program);
 	registerCaptureMeta(program);
-	registerScopeMeta(program);
+	registerScopeMeta(program, registry);
 	registerExploreMeta(program);
-	registerSecretMeta(program);
+	registerSecretMeta(program, registry);
 }

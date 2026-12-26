@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BrowserManager } from "../../../../src/daemon/server/executor/browser-manager.js";
 import type { SecretsService } from "../../../../src/infra/secrets/service.js";
 import type { DomainReadResult } from "../../../../src/infra/secrets/types.js";
 import type { SecretField } from "../../../../src/types/index.js";
@@ -11,22 +12,6 @@ import type { SecretField } from "../../../../src/types/index.js";
 const PASSWORD = "P@ss-123456";
 const TOTP = "654321";
 const RAW_BACKEND_OUTPUT = "raw-keepassxc-stdout-do-not-leak";
-
-vi.mock("../../../../src/daemon/server/executor/browser-manager.js", () => ({
-	withBrowser: vi.fn(async (fn: (browser: Browser) => Promise<unknown>) => fn({} as Browser)),
-	acquirePage: vi.fn(
-		async () =>
-			({
-				close: vi.fn().mockResolvedValue(undefined),
-				goto: vi.fn().mockResolvedValue(undefined),
-				isClosed: vi.fn().mockReturnValue(false),
-			}) as unknown as Page,
-	),
-	releasePage: vi.fn().mockResolvedValue(undefined),
-	getOpenPageCount: vi.fn().mockReturnValue(0),
-	isBrowserConnected: vi.fn().mockReturnValue(false),
-	isBrowserLazy: vi.fn().mockReturnValue(true),
-}));
 
 vi.mock("../../../../src/infra/secrets/service.js", () => ({
 	createSecretsService: vi.fn(),
@@ -41,6 +26,60 @@ vi.mock("../../../../src/daemon/server/observability/logger.js", () => ({
 import { createSocketServer } from "../../../../src/daemon/server/executor/socket-server.js";
 import { logEvent } from "../../../../src/daemon/server/observability/logger.js";
 import { createSecretsService } from "../../../../src/infra/secrets/service.js";
+
+function createFakePage(): Page {
+	let currentUrl = "about:blank#websculpt";
+	let closed = false;
+	return {
+		async close() {
+			closed = true;
+		},
+		async goto(url: string) {
+			currentUrl = url;
+		},
+		isClosed: () => closed,
+		url: () => currentUrl,
+		async evaluate() {
+			return true;
+		},
+	} as unknown as Page;
+}
+
+function createFakeBrowserManager(): BrowserManager {
+	const browser = {
+		async close() {},
+		isConnected: () => true,
+		contexts: () => [],
+	} as unknown as Browser;
+	return {
+		getBrowser: async () => browser,
+		isConnected: () => true,
+		isLazy: () => false,
+		getOpenPageCount: () => 0,
+		acquirePage: async () => createFakePage(),
+		async releasePage() {},
+		async withBrowser<T>(fn: (browser: Browser) => Promise<T>): Promise<T> {
+			return fn(browser);
+		},
+		async drainPagePool() {},
+		async closeBrowser() {},
+	};
+}
+
+function closeServer(server: ReturnType<typeof createSocketServer>): Promise<void> {
+	return new Promise((resolve) => {
+		server.close(() => resolve());
+	});
+}
+
+async function removeSocketFile(socketPath: string): Promise<void> {
+	if (process.platform === "win32") return;
+	try {
+		await unlink(socketPath);
+	} catch {
+		// Socket cleanup may race with server shutdown.
+	}
+}
 
 function fakeService(readDomain: SecretsService["readDomain"]): SecretsService {
 	const unused = async (): Promise<never> => {
@@ -124,7 +163,11 @@ describe("daemon secret redaction", () => {
 
 		tempDir = await mkdtemp(join(tmpdir(), "ws-redaction-"));
 		socketPath = await createTestSocketPath();
-		server = createSocketServer(socketPath, { onStop: () => {}, onActivity: () => {} });
+		server = createSocketServer(socketPath, {
+			browserManager: createFakeBrowserManager(),
+			onStop: () => {},
+			onActivity: () => {},
+		});
 
 		await new Promise<void>((resolve, reject) => {
 			server.on("listening", resolve);
@@ -133,15 +176,9 @@ describe("daemon secret redaction", () => {
 	});
 
 	afterEach(async () => {
-		server?.close();
+		await closeServer(server);
 		await rm(tempDir, { recursive: true, force: true });
-		if (process.platform !== "win32") {
-			try {
-				await unlink(socketPath);
-			} catch {
-				// ignore
-			}
-		}
+		await removeSocketFile(socketPath);
 	});
 
 	async function writeCommand(name: string, source: string): Promise<string> {

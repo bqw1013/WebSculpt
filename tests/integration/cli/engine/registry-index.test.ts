@@ -1,20 +1,14 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	getAppVersion,
 	readIndex,
 	rebuildIndex,
 } from "../../../../src/cli/engine/command-discovery/index-persistence.js";
 import type { RegistryIndex } from "../../../../src/cli/engine/contract.js";
-import {
-	clearRegistryCache,
-	findCommand,
-	type LoadRegistryOptions,
-	listAllCommands,
-	loadRegistry,
-} from "../../../../src/cli/engine/registry.js";
+import { createCommandRegistry, type LoadRegistryOptions } from "../../../../src/cli/engine/registry.js";
 import type { CommandManifest } from "../../../../src/types/index.js";
 
 const APP_VERSION = "9.9.9";
@@ -51,12 +45,7 @@ interface RegistryFixture {
 
 const tempDirs: string[] = [];
 
-beforeEach(() => {
-	clearRegistryCache();
-});
-
 afterEach(async () => {
-	clearRegistryCache();
 	await Promise.all(tempDirs.splice(0).map(async (dirPath) => await rm(dirPath, { recursive: true, force: true })));
 });
 
@@ -122,7 +111,7 @@ describe("registry index generation", () => {
 	it("writes the index from the packaged builtin tree on first load", async () => {
 		const fixture = await createFixture(BUILTINS);
 
-		await loadRegistry(fixture.options);
+		const registry = await createCommandRegistry(fixture.options);
 
 		const index = await readWrittenIndex(fixture);
 		expect(index.formatVersion).toBe(1);
@@ -131,7 +120,7 @@ describe("registry index generation", () => {
 		expect(identifiers(index.commands)).toEqual(["bilibili/get-hot", "github/get-trending"]);
 		expect(index.commands.every((entry) => entry.source === "builtin")).toBe(true);
 
-		const listed = listAllCommands();
+		const listed = registry.listAll();
 		expect(identifiers(listed)).toEqual(["bilibili/get-hot", "github/get-trending"]);
 		expect(listed[0]?.commandPath).toBe(join(fixture.builtinDir, "bilibili", "get-hot", "command.js"));
 	});
@@ -153,18 +142,17 @@ describe("registry index generation", () => {
 describe("registry index reuse", () => {
 	it("reuses a valid index without rewriting it and keeps user commands available", async () => {
 		const fixture = await createFixture(BUILTINS, [NOTE_SAVE]);
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 		const tagged = await readWrittenIndex(fixture);
 		tagged.generatedAt = REUSE_SENTINEL;
 		await writeRawIndex(fixture, tagged);
 
-		clearRegistryCache();
-		await loadRegistry(fixture.options);
+		const registry = await createCommandRegistry(fixture.options);
 
 		expect(await readFile(fixture.indexPath, "utf8")).toBe(JSON.stringify(tagged, null, 2));
-		const userCommand = listAllCommands().find(
-			(command) => command.manifest.domain === "notes" && command.manifest.action === "save",
-		);
+		const userCommand = registry
+			.listAll()
+			.find((command) => command.manifest.domain === "notes" && command.manifest.action === "save");
 		expect(userCommand?.source).toBe("user");
 		expect(userCommand?.commandPath).toBe(join(fixture.userCommandsDir, "notes", "save", "command.js"));
 	});
@@ -172,7 +160,7 @@ describe("registry index reuse", () => {
 	it("reuses the index when a user command shadows a drifted builtin", async () => {
 		const shadow: CommandSpec = { domain: "github", action: "get-trending", description: "User trending command" };
 		const fixture = await createFixture(BUILTINS, [shadow]);
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 		const tagged = await readWrittenIndex(fixture);
 		expect(tagged.commands.map((entry) => `${entry.source}:${entry.manifest.action}`)).toEqual([
 			"builtin:get-hot",
@@ -184,12 +172,11 @@ describe("registry index reuse", () => {
 		// The packaged builtin changes while a user command keeps shadowing it.
 		await writeCommandTree(fixture.builtinDir, { ...TRENDING_BUILTIN, description: "Drifted packaged command" });
 
-		clearRegistryCache();
-		await loadRegistry(fixture.options);
+		const registry = await createCommandRegistry(fixture.options);
 
 		const reused = await readWrittenIndex(fixture);
 		expect(reused.generatedAt).toBe(REUSE_SENTINEL);
-		const effective = findCommand("github", "get-trending");
+		const effective = registry.find("github", "get-trending");
 		expect(effective?.source).toBe("user");
 		expect(effective?.manifest.description).toBe("User trending command");
 		expect(effective?.commandPath).toBe(join(fixture.userCommandsDir, "github", "get-trending", "command.js"));
@@ -199,7 +186,7 @@ describe("registry index reuse", () => {
 describe("registry index rebuild", () => {
 	it("rebuilds from the current command trees when the user library changes", async () => {
 		const fixture = await createFixture(BUILTINS);
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 
 		await writeCommandTree(fixture.userCommandsDir, NOTE_SAVE);
 		await rebuildIndex(fixture.options);
@@ -216,7 +203,7 @@ describe("registry index rebuild", () => {
 
 	it("rebuilds when a same-version builtin manifest drifts", async () => {
 		const fixture = await createFixture(BUILTINS);
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 
 		await writeCommandTree(fixture.builtinDir, {
 			...TRENDING_BUILTIN,
@@ -224,8 +211,7 @@ describe("registry index rebuild", () => {
 			parameters: [],
 		});
 
-		clearRegistryCache();
-		await loadRegistry(fixture.options);
+		const registry = await createCommandRegistry(fixture.options);
 
 		const rebuilt = await readWrittenIndex(fixture);
 		expect(
@@ -233,18 +219,17 @@ describe("registry index rebuild", () => {
 				(entry) => entry.manifest.domain === "github" && entry.manifest.action === "get-trending",
 			)?.manifest.description,
 		).toBe("Drifted packaged command");
-		expect(findCommand("github", "get-trending")?.manifest.description).toBe("Drifted packaged command");
+		expect(registry.find("github", "get-trending")?.manifest.description).toBe("Drifted packaged command");
 	});
 
 	it("rebuilds when the recorded app version is stale", async () => {
 		const fixture = await createFixture(BUILTINS);
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 		const stale = await readWrittenIndex(fixture);
 		stale.appVersion = "0.0.0-stale";
 		await writeRawIndex(fixture, stale);
 
-		clearRegistryCache();
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 
 		const rebuilt = await readWrittenIndex(fixture);
 		expect(rebuilt.appVersion).toBe(APP_VERSION);
@@ -255,26 +240,25 @@ describe("registry index rebuild", () => {
 describe("registry index recovery", () => {
 	it("recovers from a corrupted index file by rebuilding it", async () => {
 		const fixture = await createFixture(BUILTINS);
-		await loadRegistry(fixture.options);
+		await createCommandRegistry(fixture.options);
 		await writeFile(fixture.indexPath, "not-json-at-all", "utf8");
 
-		clearRegistryCache();
-		await loadRegistry(fixture.options);
+		const registry = await createCommandRegistry(fixture.options);
 
 		const rebuilt = await readWrittenIndex(fixture);
 		expect(rebuilt.formatVersion).toBe(1);
 		expect(identifiers(rebuilt.commands)).toEqual(["bilibili/get-hot", "github/get-trending"]);
-		expect(listAllCommands()).toHaveLength(BUILTINS.length);
+		expect(registry.listAll()).toHaveLength(BUILTINS.length);
 	});
 
 	it("evicts a user command deleted outside the CLI and rewrites the index", async () => {
 		const fixture = await createFixture(BUILTINS, [{ domain: "notes", action: "delete", description: "Delete" }]);
-		await loadRegistry(fixture.options);
-		expect(identifiers(listAllCommands())).toContain("notes/delete");
+		const registry = await createCommandRegistry(fixture.options);
+		expect(identifiers(registry.listAll())).toContain("notes/delete");
 
 		await rm(join(fixture.userCommandsDir, "notes", "delete"), { recursive: true, force: true });
 
-		expect(identifiers(listAllCommands())).not.toContain("notes/delete");
+		expect(identifiers(registry.listAll())).not.toContain("notes/delete");
 
 		// The eviction rebuild is fire-and-forget; wait for the rewritten index instead of sleeping.
 		await vi.waitFor(
@@ -284,6 +268,34 @@ describe("registry index recovery", () => {
 			},
 			{ timeout: 5000 },
 		);
+	});
+});
+
+describe("isolated command registries", () => {
+	it("loads and searches only the commands from each registry's own options", async () => {
+		const firstFixture = await createFixture([HOT_BUILTIN], [NOTE_SAVE]);
+		const secondFixture = await createFixture(
+			[TRENDING_BUILTIN],
+			[{ domain: "notes", action: "archive", description: "Archive a note" }],
+		);
+
+		const [first, second] = await Promise.all([
+			createCommandRegistry(firstFixture.options),
+			createCommandRegistry(secondFixture.options),
+		]);
+
+		expect(identifiers(first.listAll())).toEqual(["bilibili/get-hot", "notes/save"]);
+		expect(identifiers(second.listAll())).toEqual(["github/get-trending", "notes/archive"]);
+		expect(first.find("github", "get-trending")).toBeNull();
+		expect(second.find("bilibili", "get-hot")).toBeNull();
+		expect(first.find("notes", "save")).toMatchObject({
+			source: "user",
+			commandPath: join(firstFixture.userCommandsDir, "notes", "save", "command.js"),
+		});
+		expect(second.find("notes", "archive")).toMatchObject({
+			source: "user",
+			commandPath: join(secondFixture.userCommandsDir, "notes", "archive", "command.js"),
+		});
 	});
 });
 

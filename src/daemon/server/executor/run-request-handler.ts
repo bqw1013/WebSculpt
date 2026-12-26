@@ -8,11 +8,11 @@ import {
 import { DAEMON_LIMITS } from "../config/limits.js";
 import { logEvent } from "../observability/logger.js";
 import { recordExecutionEnd, recordExecutionStart } from "../observability/metrics.js";
-import { getOpenPageCount } from "./browser-manager.js";
+import type { BrowserManager } from "./browser-manager.js";
 import { type ExecutionCancellation, ExecutionInterrupted, interruptionError } from "./execution-cancellation.js";
 import { resolveBrowserExecutionPolicy } from "./execution-policy.js";
 import { executeCommand } from "./executor.js";
-import { createKeyedQueue } from "./keyed-queue.js";
+import { createKeyedQueue, type KeyedQueue } from "./keyed-queue.js";
 
 let activeSessions = 0;
 let executionCount = 0;
@@ -37,26 +37,33 @@ export interface RunDrainState {
 	initiated: boolean;
 }
 
+/** Creates restart-drain state for one socket server. */
 export function createDrainState(): RunDrainState {
 	return { initiated: false };
 }
 
-/** Callbacks and restart state used while handling a run request. */
+/** Dependencies and restart callbacks used while handling a run request. */
 export interface RunRequestHandlerOptions {
+	/** Browser manager whose page count controls capacity for handled runs. */
+	browserManager: BrowserManager;
 	isRestartPending?: () => boolean;
 	/** Invoked once when a restart is pending and all active sessions have drained. */
 	onRestartDrain?: () => void;
 }
 
-// Shared across connections so the per-domain auth-write lock spans the whole daemon.
-const executionQueue = createKeyedQueue({ checkCapacity: assertPageCapacity });
+/** A run request handler bound to one server's browser manager and queue. */
+export type RunRequestHandler = (
+	req: SocketRequest,
+	requestId: number,
+	cancellation: ExecutionCancellation,
+) => Promise<SocketResponse>;
 
-function pageCapacityReached(): boolean {
-	return getOpenPageCount() >= DAEMON_LIMITS.maxTotalPages;
+function pageCapacityReached(browserManager: BrowserManager): boolean {
+	return browserManager.getOpenPageCount() >= DAEMON_LIMITS.maxTotalPages;
 }
 
-function assertPageCapacity(): void {
-	if (pageCapacityReached()) {
+function assertPageCapacity(browserManager: BrowserManager): void {
+	if (pageCapacityReached(browserManager)) {
 		throw createCommandError("DAEMON_PAGE_LIMIT", "Daemon page limit reached");
 	}
 }
@@ -74,6 +81,21 @@ function errorResponse(requestId: number, code: string, message: string): Socket
 }
 
 /**
+ * Creates a run request handler for one socket server. The returned handler
+ * shares a per-domain serialization queue across every connection to that server.
+ */
+export function createRunRequestHandler(
+	options: RunRequestHandlerOptions,
+	drainState: RunDrainState,
+): RunRequestHandler {
+	const executionQueue = createKeyedQueue({
+		checkCapacity: () => assertPageCapacity(options.browserManager),
+	});
+	return (req, requestId, cancellation) =>
+		handleRunRequest(req, options, drainState, executionQueue, requestId, cancellation);
+}
+
+/**
  * Handles a single `run` request: validates metadata, enforces capacity and
  * restart rules, then executes the command under the keyed scheduling queue.
  *
@@ -82,10 +104,11 @@ function errorResponse(requestId: number, code: string, message: string): Socket
  * before any page is acquired. Cancellation that lands while queued is mapped
  * here; the executor maps cancellation after dequeue.
  */
-export async function handleRunRequest(
+async function handleRunRequest(
 	req: SocketRequest,
 	options: RunRequestHandlerOptions,
 	drainState: RunDrainState,
+	executionQueue: KeyedQueue,
 	requestId: number,
 	cancellation: ExecutionCancellation,
 ): Promise<SocketResponse> {
@@ -103,7 +126,7 @@ export async function handleRunRequest(
 		return errorResponse(requestId, "DAEMON_RESTARTING", "Daemon is restarting");
 	}
 
-	if (pageCapacityReached()) {
+	if (pageCapacityReached(options.browserManager)) {
 		return errorResponse(requestId, "DAEMON_PAGE_LIMIT", "Daemon page limit reached");
 	}
 
@@ -120,7 +143,7 @@ export async function handleRunRequest(
 	try {
 		const policy = resolveBrowserExecutionPolicy(request.command);
 		const data = await executionQueue.run(policy.serializationKey, cancellation, () =>
-			executeCommand(request, cancellation),
+			executeCommand(request, cancellation, { browserManager: options.browserManager }),
 		);
 		executionSuccess = true;
 		logEvent("INFO", "req_end", { method: "run", duration_ms: Date.now() - startTime, success: true });

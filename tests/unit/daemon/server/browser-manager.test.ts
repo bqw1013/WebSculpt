@@ -1,5 +1,5 @@
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../src/daemon/server/config/limits.js", () => ({
 	DAEMON_LIMITS: {
@@ -9,124 +9,198 @@ vi.mock("../../../../src/daemon/server/config/limits.js", () => ({
 		memoryWarningMB: 400,
 		memoryLimitMB: 600,
 		memoryEmergencyMB: 1000,
+		memoryLimitConsecutiveSamples: 2,
 		restartAfterExecutions: 2000,
 	},
 }));
 
 import { DAEMON_LIMITS } from "../../../../src/daemon/server/config/limits.js";
 import {
-	acquirePage,
-	closeBrowser,
-	drainPagePool,
-	getBrowser,
+	type BrowserManager,
+	createBrowserManager,
 	POOLED_PAGE_URL,
-	releasePage,
-	withBrowser,
 } from "../../../../src/daemon/server/executor/browser-manager.js";
 
-vi.mock("playwright-core", () => ({
-	chromium: {
-		connectOverCDP: vi.fn(),
-	},
-}));
-
-function mockPage(initialUrl = "about:blank"): Page {
+function createFakePage(initialUrl = "about:blank"): Page {
 	let currentUrl = initialUrl;
 	let closed = false;
-	return {
-		goto: vi.fn().mockImplementation(async (url: string) => {
+	const page = {
+		goto: vi.fn(async (url: string) => {
 			currentUrl = url;
 		}),
-		close: vi.fn().mockImplementation(async () => {
+		close: vi.fn(async () => {
 			closed = true;
 		}),
-		isClosed: vi.fn().mockImplementation(() => closed),
-		url: vi.fn().mockImplementation(() => currentUrl),
-		evaluate: vi.fn().mockResolvedValue(true),
-	} as unknown as Page;
+		isClosed: vi.fn(() => closed),
+		url: vi.fn(() => currentUrl),
+		evaluate: vi.fn(async () => true),
+	};
+	return page as unknown as Page;
 }
 
-function mockContext(existingPages: Page[] = []): BrowserContext {
+function createFakeContext(existingPages: Page[] = []): BrowserContext {
 	const pages = [...existingPages];
-	return {
-		newPage: vi.fn().mockImplementation(async () => {
-			const page = mockPage();
+	const context = {
+		newPage: vi.fn(async () => {
+			const page = createFakePage();
 			pages.push(page);
 			return page;
 		}),
-		pages: vi.fn().mockImplementation(() => pages),
-	} as unknown as BrowserContext;
+		pages: vi.fn(() => pages),
+	};
+	return context as unknown as BrowserContext;
 }
 
-function mockBrowser(contexts: BrowserContext[] = []): Browser {
+function createFakeBrowser(contexts: BrowserContext[] = []): Browser {
+	const browser = {
+		close: vi.fn(async () => {}),
+		isConnected: vi.fn(() => true),
+		contexts: vi.fn(() => contexts),
+	};
+	return browser as unknown as Browser;
+}
+
+function createManagerWithBrowser(browser: Browser) {
+	const connectOverCDP = vi.fn<(endpointUrl: string) => Promise<Browser>>().mockResolvedValue(browser);
 	return {
-		close: vi.fn().mockResolvedValue(undefined),
-		isConnected: vi.fn().mockReturnValue(true),
-		contexts: vi.fn().mockReturnValue(contexts),
-	} as unknown as Browser;
+		connectOverCDP,
+		manager: createBrowserManager({ connectOverCDP }),
+	};
+}
+
+function createConnectedManager(pages: Page[] = []) {
+	const context = createFakeContext(pages);
+	const browser = createFakeBrowser([context]);
+	return { context, browser, ...createManagerWithBrowser(browser) };
 }
 
 describe("browser connection lifecycle", () => {
-	beforeEach(async () => {
-		vi.clearAllMocks();
-		await closeBrowser();
+	it("connects through the default CDP endpoint with the injected connector", async () => {
+		const browser = createFakeBrowser();
+		const { manager, connectOverCDP } = createManagerWithBrowser(browser);
+
+		await expect(manager.getBrowser()).resolves.toBe(browser);
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
+		expect(connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9222");
+	});
+
+	it("forwards a custom CDP endpoint to the injected connector", async () => {
+		const browser = createFakeBrowser();
+		const connectOverCDP = vi.fn<(endpointUrl: string) => Promise<Browser>>().mockResolvedValue(browser);
+		const manager = createBrowserManager({ cdpUrl: "http://127.0.0.1:9333", connectOverCDP });
+
+		await expect(manager.getBrowser()).resolves.toBe(browser);
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
+		expect(connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9333");
 	});
 
 	it("allows a new connection attempt after CDP attach fails", async () => {
-		const browser = mockBrowser();
-		vi.mocked(chromium.connectOverCDP)
+		const browser = createFakeBrowser();
+		const connectOverCDP = vi
+			.fn<(endpointUrl: string) => Promise<Browser>>()
 			.mockRejectedValueOnce(new Error("attach denied"))
 			.mockResolvedValueOnce(browser);
+		const manager = createBrowserManager({ connectOverCDP });
 
-		await expect(getBrowser()).rejects.toMatchObject({ code: "BROWSER_ATTACH_REQUIRED" });
-		await expect(getBrowser()).resolves.toBe(browser);
+		await expect(manager.getBrowser()).rejects.toMatchObject({ code: "BROWSER_ATTACH_REQUIRED" });
+		await expect(manager.getBrowser()).resolves.toBe(browser);
 
-		expect(chromium.connectOverCDP).toHaveBeenCalledTimes(2);
+		expect(connectOverCDP).toHaveBeenCalledTimes(2);
 	});
 
 	it("shares one CDP connection attempt across concurrent callers", async () => {
-		const browser = mockBrowser();
+		const browser = createFakeBrowser();
 		let resolveConnection: ((value: Browser) => void) | undefined;
-		vi.mocked(chromium.connectOverCDP).mockReturnValue(
+		const connectOverCDP = vi.fn<(endpointUrl: string) => Promise<Browser>>().mockReturnValue(
 			new Promise<Browser>((resolve) => {
 				resolveConnection = resolve;
 			}),
 		);
+		const manager = createBrowserManager({ connectOverCDP });
 
-		const first = getBrowser();
-		const second = getBrowser();
-		expect(chromium.connectOverCDP).toHaveBeenCalledTimes(1);
+		const first = manager.getBrowser();
+		const second = manager.getBrowser();
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
 
 		resolveConnection?.(browser);
 		await expect(Promise.all([first, second])).resolves.toEqual([browser, browser]);
 	});
+
+	it("isolates connections and page pools across manager instances", async () => {
+		const first = createConnectedManager();
+		const second = createConnectedManager();
+
+		await first.manager.getBrowser();
+		expect(first.manager.isLazy()).toBe(false);
+		expect(second.manager.isLazy()).toBe(true);
+		expect(second.connectOverCDP).not.toHaveBeenCalled();
+
+		const firstPage = await first.manager.acquirePage();
+		await second.manager.getBrowser();
+		const secondPage = await second.manager.acquirePage();
+
+		expect(first.context.newPage).toHaveBeenCalledTimes(1);
+		expect(second.context.newPage).toHaveBeenCalledTimes(1);
+		expect(secondPage).not.toBe(firstPage);
+
+		await first.manager.closeBrowser();
+		expect(first.browser.close).toHaveBeenCalledTimes(1);
+		expect(second.browser.close).not.toHaveBeenCalled();
+		expect(second.manager.isConnected()).toBe(true);
+	});
+
+	it("keeps isLazy false after closing a browser that has connected", async () => {
+		const browser = createFakeBrowser();
+		const { manager, connectOverCDP } = createManagerWithBrowser(browser);
+
+		expect(manager.isLazy()).toBe(true);
+		expect(manager.isConnected()).toBe(false);
+
+		await manager.getBrowser();
+		expect(manager.isLazy()).toBe(false);
+		expect(manager.isConnected()).toBe(true);
+
+		await manager.closeBrowser();
+		expect(manager.isConnected()).toBe(false);
+		expect(manager.isLazy()).toBe(false);
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports open pages only while connected", async () => {
+		const firstPage = createFakePage();
+		const secondPage = createFakePage();
+		const { manager } = createConnectedManager([firstPage, secondPage]);
+
+		expect(manager.getOpenPageCount()).toBe(0);
+
+		await manager.getBrowser();
+		expect(manager.getOpenPageCount()).toBe(2);
+
+		await manager.closeBrowser();
+		expect(manager.getOpenPageCount()).toBe(0);
+	});
 });
 
 describe("withBrowser stale connection detection", () => {
-	beforeEach(async () => {
-		vi.clearAllMocks();
-		await closeBrowser();
-	});
-
 	it("retries on TargetClosedError when the browser connection is dead", async () => {
-		const browser1 = mockBrowser();
-		const browser2 = mockBrowser();
+		const browser1 = createFakeBrowser();
+		const browser2 = createFakeBrowser();
 		let browser1Connected = true;
 		vi.mocked(browser1.isConnected).mockImplementation(() => browser1Connected);
 
-		let callCount = 0;
-		vi.mocked(chromium.connectOverCDP).mockImplementation(async () => {
-			callCount++;
-			if (callCount === 1) return browser1;
-			return browser2;
+		let connectionCount = 0;
+		const connectOverCDP = vi.fn<(endpointUrl: string) => Promise<Browser>>().mockImplementation(async () => {
+			connectionCount += 1;
+			return connectionCount === 1 ? browser1 : browser2;
 		});
+		const manager = createBrowserManager({ connectOverCDP });
 
 		const error = new Error("Target closed");
 		error.name = "TargetClosedError";
 
 		let fnCallCount = 0;
-		const result = await withBrowser(async () => {
-			fnCallCount++;
+		const result = await manager.withBrowser(async () => {
+			fnCallCount += 1;
 			if (fnCallCount === 1) {
 				browser1Connected = false;
 				throw error;
@@ -136,43 +210,44 @@ describe("withBrowser stale connection detection", () => {
 
 		expect(result).toBe("success");
 		expect(fnCallCount).toBe(2);
+		expect(connectOverCDP).toHaveBeenCalledTimes(2);
 	});
 
 	it("does not reconnect on page-level TargetClosedError when the browser is still alive", async () => {
-		const browser = mockBrowser();
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const browser = createFakeBrowser();
+		const { manager, connectOverCDP } = createManagerWithBrowser(browser);
 
 		const error = new Error("page.waitForSelector: Target closed");
 		error.name = "TargetClosedError";
 
 		await expect(
-			withBrowser(async () => {
+			manager.withBrowser(async () => {
 				throw error;
 			}),
 		).rejects.toBe(error);
 
-		expect(chromium.connectOverCDP).toHaveBeenCalledTimes(1);
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
 	});
 
 	it("retries on ECONNRESET when the browser connection is dead", async () => {
-		const browser1 = mockBrowser();
-		const browser2 = mockBrowser();
+		const browser1 = createFakeBrowser();
+		const browser2 = createFakeBrowser();
 		let browser1Connected = true;
 		vi.mocked(browser1.isConnected).mockImplementation(() => browser1Connected);
 
-		let callCount = 0;
-		vi.mocked(chromium.connectOverCDP).mockImplementation(async () => {
-			callCount++;
-			if (callCount === 1) return browser1;
-			return browser2;
+		let connectionCount = 0;
+		const connectOverCDP = vi.fn<(endpointUrl: string) => Promise<Browser>>().mockImplementation(async () => {
+			connectionCount += 1;
+			return connectionCount === 1 ? browser1 : browser2;
 		});
+		const manager = createBrowserManager({ connectOverCDP });
 
 		const error = new Error("Connection reset") as Error & { code: string };
 		error.code = "ECONNRESET";
 
 		let fnCallCount = 0;
-		const result = await withBrowser(async () => {
-			fnCallCount++;
+		const result = await manager.withBrowser(async () => {
+			fnCallCount += 1;
 			if (fnCallCount === 1) {
 				browser1Connected = false;
 				throw error;
@@ -182,230 +257,211 @@ describe("withBrowser stale connection detection", () => {
 
 		expect(result).toBe("success");
 		expect(fnCallCount).toBe(2);
+		expect(connectOverCDP).toHaveBeenCalledTimes(2);
 	});
 
 	it("does not retry on BROWSER_ATTACH_REQUIRED", async () => {
+		const browser = createFakeBrowser();
+		const { manager, connectOverCDP } = createManagerWithBrowser(browser);
 		const error = new Error("No active browser CDP session found.") as Error & { code: string };
 		error.code = "BROWSER_ATTACH_REQUIRED";
 
 		await expect(
-			withBrowser(async () => {
+			manager.withBrowser(async () => {
 				throw error;
 			}),
 		).rejects.toBe(error);
+
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not retry on WebSocket business errors", async () => {
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(mockBrowser());
-
+		const browser = createFakeBrowser();
+		const { manager, connectOverCDP } = createManagerWithBrowser(browser);
 		const error = new Error("WebSocket connection to API failed");
 
 		await expect(
-			withBrowser(async () => {
+			manager.withBrowser(async () => {
 				throw error;
 			}),
 		).rejects.toBe(error);
+
+		expect(connectOverCDP).toHaveBeenCalledTimes(1);
 	});
 });
 
 describe("page pool", () => {
-	beforeEach(async () => {
-		vi.clearAllMocks();
-		await closeBrowser();
-	});
-
 	it("acquirePage creates a new page when pool is empty", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		expect(ctx.newPage).toHaveBeenCalledTimes(1);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		expect(context.newPage).toHaveBeenCalledTimes(1);
 		expect(page).toBeDefined();
 	});
 
 	it("acquirePage reuses a released page without a redundant navigation", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		await releasePage(page);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		await manager.releasePage(page);
 		vi.mocked(page.goto).mockClear();
 
-		const reused = await acquirePage();
+		const reused = await manager.acquirePage();
 
-		expect(ctx.newPage).toHaveBeenCalledTimes(1);
+		expect(context.newPage).toHaveBeenCalledTimes(1);
 		expect(reused).toBe(page);
 		expect(page.goto).not.toHaveBeenCalled();
 	});
 
 	it("acquirePage skips a pooled page navigated away by the user without closing it", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		await releasePage(page);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		await manager.releasePage(page);
 		vi.mocked(page.url).mockReturnValue("https://example.com");
 
-		const fresh = await acquirePage();
+		const fresh = await manager.acquirePage();
 
 		expect(fresh).not.toBe(page);
 		expect(page.close).not.toHaveBeenCalled();
-		expect(ctx.newPage).toHaveBeenCalledTimes(2);
+		expect(context.newPage).toHaveBeenCalledTimes(2);
 	});
 
 	it("acquirePage discards closed pages", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
 		vi.mocked(page.isClosed).mockReturnValue(true);
-		await releasePage(page);
+		await manager.releasePage(page);
 
-		await acquirePage();
-		expect(ctx.newPage).toHaveBeenCalledTimes(2);
+		await manager.acquirePage();
+		expect(context.newPage).toHaveBeenCalledTimes(2);
 	});
 
 	it("acquirePage discards unresponsive pooled pages and creates a new one", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		await releasePage(page);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		await manager.releasePage(page);
 		vi.mocked(page.evaluate).mockRejectedValueOnce(new Error("Target crashed"));
 		vi.mocked(page.close).mockRejectedValueOnce(new Error("Close failed"));
 
-		const replacement = await acquirePage();
+		const replacement = await manager.acquirePage();
 		expect(replacement).not.toBe(page);
 		expect(page.close).toHaveBeenCalled();
-		expect(ctx.newPage).toHaveBeenCalledTimes(2);
+		expect(context.newPage).toHaveBeenCalledTimes(2);
 	});
 
 	it("acquirePage adopts idle WebSculpt-marked tabs from context.pages and ignores other tabs", async () => {
-		const userBlank = mockPage("about:blank");
-		const userSite = mockPage("https://example.com");
-		const orphanPooled = mockPage(POOLED_PAGE_URL);
-		const ctx = mockContext([userBlank, userSite, orphanPooled]);
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const userBlank = createFakePage("about:blank");
+		const userSite = createFakePage("https://example.com");
+		const orphanPooled = createFakePage(POOLED_PAGE_URL);
+		const { context, manager } = createConnectedManager([userBlank, userSite, orphanPooled]);
 
-		await getBrowser();
-		const acquired = await acquirePage();
+		await manager.getBrowser();
+		const acquired = await manager.acquirePage();
 
 		expect(acquired).toBe(orphanPooled);
-		expect(ctx.newPage).not.toHaveBeenCalled();
+		expect(context.newPage).not.toHaveBeenCalled();
 	});
 
 	it("concurrent acquirePage calls do not adopt the same idle tab twice", async () => {
-		const orphanPooled = mockPage(POOLED_PAGE_URL);
+		const orphanPooled = createFakePage(POOLED_PAGE_URL);
 		let resolveAlive: ((value: boolean) => void) | undefined;
 		vi.mocked(orphanPooled.evaluate).mockReturnValue(
 			new Promise<boolean>((resolve) => {
 				resolveAlive = resolve;
 			}),
 		);
-		const ctx = mockContext([orphanPooled]);
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager([orphanPooled]);
 
-		await getBrowser();
-		const first = acquirePage();
-		const second = acquirePage();
+		await manager.getBrowser();
+		const first = manager.acquirePage();
+		const second = manager.acquirePage();
 		resolveAlive?.(true);
 
 		const [p1, p2] = await Promise.all([first, second]);
 		expect(p1).toBe(orphanPooled);
 		expect(p2).not.toBe(orphanPooled);
-		expect(ctx.newPage).toHaveBeenCalledTimes(1);
+		expect(context.newPage).toHaveBeenCalledTimes(1);
 	});
 
 	it("releasePage navigates to POOLED_PAGE_URL before returning to pool", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		await releasePage(page);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		await manager.releasePage(page);
 
 		expect(page.goto).toHaveBeenCalledWith(POOLED_PAGE_URL, { timeout: 5000 });
 	});
 
 	it("releasePage closes page if navigation to POOLED_PAGE_URL fails", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
 		vi.mocked(page.goto).mockRejectedValueOnce(new Error("Navigation failed"));
-		await releasePage(page);
+		await manager.releasePage(page);
 
 		expect(page.close).toHaveBeenCalled();
-		await acquirePage();
-		expect(ctx.newPage).toHaveBeenCalledTimes(2);
+		await manager.acquirePage();
+		expect(context.newPage).toHaveBeenCalledTimes(2);
 	});
 
 	it("releasePage closes page when pool is at capacity", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager();
 
-		await getBrowser();
+		await manager.getBrowser();
 		// Fill the pool to capacity by holding pages before releasing them,
 		// so that each acquire creates a distinct page.
 		const pages: Page[] = [];
 		for (let i = 0; i < DAEMON_LIMITS.maxConcurrentSessions; i++) {
-			pages.push(await acquirePage());
+			pages.push(await manager.acquirePage());
 		}
-		for (const p of pages) {
-			await releasePage(p);
+		for (const page of pages) {
+			await manager.releasePage(page);
 		}
-		expect(ctx.newPage).toHaveBeenCalledTimes(DAEMON_LIMITS.maxConcurrentSessions);
+		expect(context.newPage).toHaveBeenCalledTimes(DAEMON_LIMITS.maxConcurrentSessions);
 
 		// Acquire a page from the pool (reduces pool size by 1) and return it,
 		// bringing the pool back to capacity.
-		const pooled = await acquirePage();
-		await releasePage(pooled);
+		const pooled = await manager.acquirePage();
+		await manager.releasePage(pooled);
 
 		// Releasing an extra page when the pool is already full should close it.
-		const extra = mockPage();
-		await releasePage(extra);
+		const extra = createFakePage();
+		await manager.releasePage(extra);
 
 		expect(extra.close).toHaveBeenCalled();
 	});
 
 	it("drainPagePool closes pooled and orphaned WebSculpt pages without closing active or user pages", async () => {
-		const userPage = mockPage("about:blank");
-		const orphanPage = mockPage(POOLED_PAGE_URL);
-		const ctxPages: Page[] = [userPage];
-		const ctx = mockContext(ctxPages);
-		vi.mocked(ctx.pages).mockImplementation(() => ctxPages);
-		vi.mocked(ctx.newPage).mockImplementation(async () => {
-			const page = mockPage();
-			ctxPages.push(page);
+		const userPage = createFakePage("about:blank");
+		const orphanPage = createFakePage(POOLED_PAGE_URL);
+		const contextPages: Page[] = [userPage];
+		const context = createFakeContext(contextPages);
+		vi.mocked(context.pages).mockImplementation(() => contextPages);
+		vi.mocked(context.newPage).mockImplementation(async () => {
+			const page = createFakePage();
+			contextPages.push(page);
 			return page;
 		});
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { manager } = createManagerWithBrowser(createFakeBrowser([context]));
 
-		await getBrowser();
-		const activePage = await acquirePage();
-		const pooledPage = await acquirePage();
-		await releasePage(pooledPage);
+		await manager.getBrowser();
+		const activePage = await manager.acquirePage();
+		const pooledPage = await manager.acquirePage();
+		await manager.releasePage(pooledPage);
 		// Simulate an unowned idle WebSculpt tab present in the browser context.
-		ctxPages.push(orphanPage);
+		contextPages.push(orphanPage);
 
-		await drainPagePool();
+		await manager.drainPagePool();
 
 		expect(pooledPage.close).toHaveBeenCalled();
 		expect(orphanPage.close).toHaveBeenCalled();
@@ -414,22 +470,20 @@ describe("page pool", () => {
 	});
 
 	it("drainPagePool does not close a pooled page navigated away by the user", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		await releasePage(page);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		await manager.releasePage(page);
 		vi.mocked(page.url).mockReturnValue("https://example.com");
 
-		await drainPagePool();
+		await manager.drainPagePool();
 
 		expect(page.close).not.toHaveBeenCalled();
 	});
 
 	it("acquirePage does not adopt a page currently being closed by drainPagePool", async () => {
-		const orphanPage = mockPage(POOLED_PAGE_URL);
+		const orphanPage = createFakePage(POOLED_PAGE_URL);
 		let finishClose: (() => void) | undefined;
 		vi.mocked(orphanPage.close).mockImplementation(
 			() =>
@@ -440,38 +494,35 @@ describe("page pool", () => {
 					};
 				}),
 		);
-		const ctx = mockContext([orphanPage]);
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { context, manager } = createConnectedManager([orphanPage]);
 
-		await getBrowser();
-		const draining = drainPagePool();
-		const acquired = await acquirePage();
+		await manager.getBrowser();
+		const draining = manager.drainPagePool();
+		const acquired = await manager.acquirePage();
 		finishClose?.();
 		await draining;
 
 		expect(acquired).not.toBe(orphanPage);
-		expect(ctx.newPage).toHaveBeenCalledTimes(1);
+		expect(context.newPage).toHaveBeenCalledTimes(1);
 	});
 
 	it("closeBrowser drains the pool", async () => {
-		const ctx = mockContext();
-		const browser = mockBrowser([ctx]);
-		vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser);
+		const { browser, manager } = createConnectedManager();
 
-		await getBrowser();
-		const page = await acquirePage();
-		await releasePage(page);
+		await manager.getBrowser();
+		const page = await manager.acquirePage();
+		await manager.releasePage(page);
 
-		await closeBrowser();
+		await manager.closeBrowser();
 		expect(page.close).toHaveBeenCalled();
 		expect(browser.close).toHaveBeenCalled();
 	});
 
 	it("releasePage handles already-closed pages gracefully", async () => {
-		const page = mockPage();
+		const manager: BrowserManager = createBrowserManager();
+		const page = createFakePage();
 		vi.mocked(page.isClosed).mockReturnValue(true);
-		await releasePage(page);
+		await manager.releasePage(page);
 		expect(page.goto).not.toHaveBeenCalled();
 		expect(page.close).not.toHaveBeenCalled();
 	});

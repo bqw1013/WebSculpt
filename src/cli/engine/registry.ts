@@ -13,9 +13,13 @@ import { getBuiltinCommandsDir } from "./paths.js";
 /** Options for loading the registry from a specific index file and command roots. */
 export type LoadRegistryOptions = RegistryIndexOptions;
 
-let cachedCommands: ResolvedCommand[] | null = null;
-/** Options of the last load, reused by lazy index rebuilds after eviction. */
-let activeOptions: LoadRegistryOptions = {};
+/** Read-only view of one isolated command registry instance. */
+export interface CommandRegistry {
+	/** Returns a copy of all resolved commands, evicting entries missing on disk. */
+	listAll(): ResolvedCommand[];
+	/** Finds the effective command for a domain/action pair, preferring user commands over builtins. */
+	find(domain: string, action: string): ResolvedCommand | null;
+}
 
 /** Returns the stable `domain/action` identity of a command entry. */
 function commandKey(entry: { manifest: { domain: string; action: string } }): string {
@@ -64,78 +68,68 @@ export function hasBuiltinRegistryDrift(
 }
 
 /**
- * Loads the registry from the index, rebuilding when it is missing, corrupted,
+ * Loads commands from the index, rebuilding when it is missing, corrupted,
  * written by another app version, or out of sync with packaged builtins.
  *
  * Reuse compares only packaged builtins; user-command content is not revalidated.
  */
-export async function loadRegistry(options: LoadRegistryOptions = {}): Promise<void> {
-	activeOptions = options;
+async function loadRegistryCommands(options: LoadRegistryOptions): Promise<ResolvedCommand[]> {
 	const appVersion = options.appVersion ?? (await getAppVersion());
 	const index = await readIndex(options);
 	if (index && index.appVersion === appVersion) {
 		const builtinScanned = await scanCommands(options.builtinDir ?? getBuiltinCommandsDir(), "builtin");
 		if (!hasBuiltinRegistryDrift(index.commands, builtinScanned)) {
-			cachedCommands = index.commands.map((entry) => toResolvedCommand(entry, options));
-			return;
+			return index.commands.map((entry) => toResolvedCommand(entry, options));
 		}
 	}
-	cachedCommands = await scanAllCommands(options);
+	const commands = await scanAllCommands(options);
 	await rebuildIndex(options);
-}
-
-/** Clears the in-memory registry cache and the loaded path overrides. */
-export function clearRegistryCache(): void {
-	cachedCommands = null;
-	activeOptions = {};
-}
-
-/** Rewrites the index after a lazy eviction; a failed rewrite is recovered on next startup. */
-function rebuildIndexAfterEviction(): void {
-	rebuildIndex(activeOptions).catch(() => {});
+	return commands;
 }
 
 /**
- * Returns all cached commands, evicting entries whose entry file disappeared and
- * scheduling an index rebuild in the background.
+ * Creates an isolated command registry and loads its initial commands.
+ *
+ * @param options - Index path, app version, and command roots used for the initial load and lazy rebuilds
  */
-export function listAllCommands(): ResolvedCommand[] {
-	if (!cachedCommands) {
-		throw new Error("Registry not loaded. Call loadRegistry() first.");
-	}
-	const stale: ResolvedCommand[] = [];
-	const valid = cachedCommands.filter((c) => {
-		if (existsSync(c.commandPath)) return true;
-		stale.push(c);
-		return false;
-	});
-	if (stale.length > 0) {
-		cachedCommands = valid;
-		rebuildIndexAfterEviction();
-	}
-	return [...valid];
-}
+export async function createCommandRegistry(options: LoadRegistryOptions = {}): Promise<CommandRegistry> {
+	const instanceOptions: LoadRegistryOptions = { ...options };
+	let commands = await loadRegistryCommands(instanceOptions);
 
-/**
- * Finds a single command by domain and action from the in-memory cache.
- * User commands take precedence over built-ins.
- * Stale entries missing on disk are evicted lazily.
- */
-export function findCommand(domain: string, action: string): ResolvedCommand | null {
-	if (!cachedCommands) {
-		throw new Error("Registry not loaded. Call loadRegistry() first.");
+	/** Rewrites the index after a lazy eviction; a failed rewrite is recovered on next startup. */
+	function rebuildIndexAfterEviction(): void {
+		rebuildIndex(instanceOptions).catch(() => {});
 	}
-	const candidates = [
-		cachedCommands.find((c) => c.manifest.domain === domain && c.manifest.action === action && c.source === "user"),
-		cachedCommands.find(
-			(c) => c.manifest.domain === domain && c.manifest.action === action && c.source === "builtin",
-		),
-	];
-	for (const candidate of candidates) {
-		if (!candidate) continue;
-		if (existsSync(candidate.commandPath)) return candidate;
-		cachedCommands = cachedCommands.filter((c) => c !== candidate);
-		rebuildIndexAfterEviction();
-	}
-	return null;
+
+	return {
+		listAll(): ResolvedCommand[] {
+			const valid = commands.filter((command) => existsSync(command.commandPath));
+			if (valid.length !== commands.length) {
+				commands = valid;
+				rebuildIndexAfterEviction();
+			}
+			return [...valid];
+		},
+		find(domain: string, action: string): ResolvedCommand | null {
+			const candidates = [
+				commands.find(
+					(command) =>
+						command.manifest.domain === domain && command.manifest.action === action && command.source === "user",
+				),
+				commands.find(
+					(command) =>
+						command.manifest.domain === domain &&
+						command.manifest.action === action &&
+						command.source === "builtin",
+				),
+			];
+			for (const candidate of candidates) {
+				if (!candidate) continue;
+				if (existsSync(candidate.commandPath)) return candidate;
+				commands = commands.filter((command) => command !== candidate);
+				rebuildIndexAfterEviction();
+			}
+			return null;
+		},
+	};
 }

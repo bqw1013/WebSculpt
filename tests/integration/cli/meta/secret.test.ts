@@ -3,21 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedCommand } from "../../../../src/cli/engine/contract.js";
-import {
-	type KeepassxcSecretsConfig,
-	type SecretEntry,
-	SecretError,
-	type SecretsBackend,
-} from "../../../../src/infra/secrets/types.js";
-
-const mocks = vi.hoisted(() => ({
-	listAllCommands: vi.fn<() => ResolvedCommand[]>(),
-}));
-
-vi.mock("../../../../src/cli/engine/registry.js", () => ({
-	listAllCommands: mocks.listAllCommands,
-}));
-
+import type { CommandRegistry } from "../../../../src/cli/engine/registry.js";
 import { handleSecretCheck } from "../../../../src/cli/meta/secret/check.js";
 import {
 	handleSecretConfigClear,
@@ -34,6 +20,17 @@ import {
 	renderSecretList,
 } from "../../../../src/cli/meta/secret/render.js";
 import { renderOutput } from "../../../../src/cli/output/index.js";
+import {
+	type KeepassxcSecretsConfig,
+	type SecretEntry,
+	SecretError,
+	type SecretsBackend,
+} from "../../../../src/infra/secrets/types.js";
+
+const registry = {
+	listAll: vi.fn<() => ResolvedCommand[]>(() => []),
+	find: vi.fn<(domain: string, action: string) => ResolvedCommand | null>(() => null),
+} satisfies CommandRegistry;
 
 const tempDirs: string[] = [];
 
@@ -43,6 +40,7 @@ afterEach(async () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	registry.listAll.mockReturnValue([]);
 });
 
 async function writeSecretsConfig(): Promise<string> {
@@ -154,16 +152,16 @@ describe("secret list", () => {
 describe("secret check", () => {
 	it("renders a ready backend and per-domain results in human mode", async () => {
 		const configPath = await writeSecretsConfig();
-		mocks.listAllCommands.mockReturnValue([buildCommand("github", "login", { required: ["username", "password"] })]);
+		registry.listAll.mockReturnValue([buildCommand("github", "login", { required: ["username", "password"] })]);
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		const result = await handleSecretCheck(undefined, {
+		const result = await handleSecretCheck(registry, undefined, {
 			configPath,
 			createBackend: backendWith([{ domain: "github", fields: ["username", "password"] }]),
 		});
 		renderOutput(result, "human", renderSecretCheckSuccess, renderSecretCheckFailureOutcome);
 
-		expect(mocks.listAllCommands).toHaveBeenCalled();
+		expect(registry.listAll).toHaveBeenCalled();
 		expect(logSpy).toHaveBeenNthCalledWith(1, "backend: keepassxc (ready)");
 		expect(logSpy).toHaveBeenNthCalledWith(2, "  github: ok");
 		logSpy.mockRestore();
@@ -171,13 +169,13 @@ describe("secret check", () => {
 
 	it("keeps other results when one domain is missing", async () => {
 		const configPath = await writeSecretsConfig();
-		mocks.listAllCommands.mockReturnValue([
+		registry.listAll.mockReturnValue([
 			buildCommand("github", "login", { required: ["username"] }),
 			buildCommand("reddit", "login", { required: ["username", "password"] }),
 		]);
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		const result = await handleSecretCheck(undefined, {
+		const result = await handleSecretCheck(registry, undefined, {
 			configPath,
 			createBackend: backendWith([{ domain: "github", fields: ["username"] }], ["reddit"]),
 		});
@@ -193,11 +191,11 @@ describe("secret check", () => {
 
 	it("returns VALIDATION_ERROR without reading the backend for an invalid declaration", async () => {
 		const configPath = await writeSecretsConfig();
-		mocks.listAllCommands.mockReturnValue([buildCommand("broken", "login", { required: ["bogus"] })]);
+		registry.listAll.mockReturnValue([buildCommand("broken", "login", { required: ["bogus"] })]);
 		const listEntries = vi.fn(async () => [] as SecretEntry[]);
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		const result = await handleSecretCheck(undefined, {
+		const result = await handleSecretCheck(registry, undefined, {
 			configPath,
 			createBackend: backendWith([], [], listEntries),
 		});
@@ -213,10 +211,10 @@ describe("secret check", () => {
 
 	it("verifies a filtered domain that has no declaration", async () => {
 		const configPath = await writeSecretsConfig();
-		mocks.listAllCommands.mockReturnValue([]);
+		registry.listAll.mockReturnValue([]);
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		const result = await handleSecretCheck("github", {
+		const result = await handleSecretCheck(registry, "github", {
 			configPath,
 			createBackend: backendWith([]),
 		});

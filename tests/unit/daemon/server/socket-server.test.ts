@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Browser } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BrowserManager } from "../../../../src/daemon/server/executor/browser-manager.js";
+import type { SocketResponse } from "../../../../src/daemon/shared/protocol.js";
 
 vi.mock("../../../../src/daemon/server/executor/executor.js", () => ({
 	executeCommand: vi.fn().mockResolvedValue("ok"),
@@ -23,23 +26,51 @@ vi.mock("../../../../src/daemon/server/observability/metrics.js", () => ({
 	flushMetrics: vi.fn().mockResolvedValue(undefined),
 }));
 
-let mockPageCount = 0;
-
-vi.mock("../../../../src/daemon/server/executor/browser-manager.js", async () => {
-	const actual = await vi.importActual<typeof import("../../../../src/daemon/server/executor/browser-manager.js")>(
-		"../../../../src/daemon/server/executor/browser-manager.js",
-	);
-	return {
-		...actual,
-		getOpenPageCount: vi.fn().mockImplementation(() => mockPageCount),
-		isBrowserConnected: vi.fn().mockReturnValue(false),
-		isBrowserLazy: vi.fn().mockReturnValue(true),
-	};
-});
-
 import { executeCommand } from "../../../../src/daemon/server/executor/executor.js";
 import { createSocketServer, getActiveSessions } from "../../../../src/daemon/server/executor/socket-server.js";
 import { splitLines } from "../../../../src/daemon/shared/protocol.js";
+
+function createFakeBrowserManager(getOpenPageCount: () => number = () => 0): BrowserManager {
+	return {
+		async getBrowser() {
+			throw new Error("not used");
+		},
+		isConnected: () => true,
+		isLazy: () => false,
+		getOpenPageCount,
+		async acquirePage() {
+			throw new Error("not used");
+		},
+		async releasePage() {},
+		async withBrowser<T>(_fn: (browser: Browser) => Promise<T>): Promise<T> {
+			throw new Error("not used");
+		},
+		async drainPagePool() {},
+		async closeBrowser() {},
+	};
+}
+
+function listen(server: Server): Promise<void> {
+	return new Promise((resolve, reject) => {
+		server.once("listening", resolve);
+		server.once("error", reject);
+	});
+}
+
+function closeServer(server: Server): Promise<void> {
+	return new Promise((resolve) => {
+		server.close(() => resolve());
+	});
+}
+
+async function removeSocketFile(socketPath: string): Promise<void> {
+	if (process.platform === "win32") return;
+	try {
+		await unlink(socketPath);
+	} catch {
+		// Socket cleanup may race with server shutdown.
+	}
+}
 
 async function createTestSocketPath(): Promise<string> {
 	if (process.platform === "win32") {
@@ -93,14 +124,19 @@ function runRequest(id: number, extra: Record<string, unknown> = {}) {
 
 describe("socket-server page limit", () => {
 	let socketPath: string;
-	let server: ReturnType<typeof createSocketServer>;
+	let server: Server;
+	let browserManager: BrowserManager;
+	let mockPageCount = 0;
 	let throwDegraded = false;
 
 	beforeEach(async () => {
 		mockPageCount = 0;
 		throwDegraded = false;
+		vi.mocked(executeCommand).mockReset().mockResolvedValue("ok");
 		socketPath = await createTestSocketPath();
+		browserManager = createFakeBrowserManager(() => mockPageCount);
 		server = createSocketServer(socketPath, {
+			browserManager,
 			onStop: () => {},
 			onActivity: () => {},
 			isDegraded: () => {
@@ -111,21 +147,12 @@ describe("socket-server page limit", () => {
 			},
 		});
 
-		await new Promise<void>((resolve, reject) => {
-			server.on("listening", resolve);
-			server.on("error", reject);
-		});
+		await listen(server);
 	});
 
 	afterEach(async () => {
-		server?.close();
-		if (process.platform !== "win32") {
-			try {
-				await unlink(socketPath);
-			} catch {
-				// ignore
-			}
-		}
+		await closeServer(server);
+		await removeSocketFile(socketPath);
 	});
 
 	it("rejects run requests with DAEMON_PAGE_LIMIT when page count is at the limit", async () => {
@@ -149,6 +176,7 @@ describe("socket-server page limit", () => {
 				command: { domain: "test", action: "cmd" },
 			},
 			expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
+			{ browserManager },
 		);
 	});
 
@@ -215,6 +243,44 @@ describe("socket-server page limit", () => {
 		await vi.waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
 	});
 
+	it("reports browser health from its browser manager", async () => {
+		mockPageCount = 7;
+
+		const parsed = JSON.parse(await sendRequest(socketPath, { id: 8, method: "health" }));
+
+		expect(parsed.result.browser).toEqual({ connected: true, lazy: false, pages: 7 });
+	});
+
+	it("isolates page limits between servers", async () => {
+		mockPageCount = 50;
+		const secondPath = await createTestSocketPath();
+		const secondManager = createFakeBrowserManager(() => 0);
+		const secondServer = createSocketServer(secondPath, {
+			browserManager: secondManager,
+			onStop: () => {},
+			onActivity: () => {},
+		});
+
+		try {
+			await listen(secondServer);
+			const [limitedResponse, allowedResponse] = await Promise.all([
+				sendRequest(socketPath, runRequest(1)),
+				sendRequest(secondPath, runRequest(2)),
+			]);
+
+			expect(JSON.parse(limitedResponse).error?.code).toBe("DAEMON_PAGE_LIMIT");
+			expect(JSON.parse(allowedResponse).error).toBeUndefined();
+			expect(executeCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ commandPath: "/tmp/test.js" }),
+				expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
+				{ browserManager: secondManager },
+			);
+		} finally {
+			await closeServer(secondServer);
+			await removeSocketFile(secondPath);
+		}
+	});
+
 	it("returns INTERNAL_ERROR when the health check throws", async () => {
 		throwDegraded = true;
 
@@ -226,31 +292,27 @@ describe("socket-server page limit", () => {
 
 describe("socket-server login serialization", () => {
 	let socketPath: string;
-	let server: ReturnType<typeof createSocketServer>;
+	let server: Server;
+	let browserManager: BrowserManager;
+	let mockPageCount = 0;
 
 	beforeEach(async () => {
 		mockPageCount = 0;
+		vi.mocked(executeCommand).mockReset().mockResolvedValue("ok");
 		socketPath = await createTestSocketPath();
+		browserManager = createFakeBrowserManager(() => mockPageCount);
 		server = createSocketServer(socketPath, {
+			browserManager,
 			onStop: () => {},
 			onActivity: () => {},
 		});
 
-		await new Promise<void>((resolve, reject) => {
-			server.on("listening", resolve);
-			server.on("error", reject);
-		});
+		await listen(server);
 	});
 
 	afterEach(async () => {
-		server?.close();
-		if (process.platform !== "win32") {
-			try {
-				await unlink(socketPath);
-			} catch {
-				// ignore
-			}
-		}
+		await closeServer(server);
+		await removeSocketFile(socketPath);
 	});
 
 	it("runs same-domain login commands one at a time", async () => {
@@ -318,13 +380,18 @@ describe("socket-server login serialization", () => {
 		const parsed = JSON.parse(await queued);
 		expect(parsed.error?.code).toBe("DAEMON_PAGE_LIMIT");
 		expect(started).toBe(1);
+		expect(executeCommand).toHaveBeenCalledWith(
+			expect.objectContaining({ command: { domain: "example.com", action: "login" } }),
+			expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
+			{ browserManager },
+		);
 		await first;
 	});
 });
 
 interface TestSession {
 	send(request: unknown): void;
-	response(id: number): Promise<import("../../../../src/daemon/shared/protocol.js").SocketResponse>;
+	response(id: number): Promise<SocketResponse>;
 	close(): void;
 }
 
@@ -332,11 +399,8 @@ function connectSession(socketPath: string): Promise<TestSession> {
 	return new Promise((resolve, reject) => {
 		const socket = createConnection(socketPath);
 		let buffer = "";
-		const responses = new Map<number, import("../../../../src/daemon/shared/protocol.js").SocketResponse>();
-		const waiters = new Map<
-			number,
-			(value: import("../../../../src/daemon/shared/protocol.js").SocketResponse) => void
-		>();
+		const responses = new Map<number, SocketResponse>();
+		const waiters = new Map<number, (value: SocketResponse) => void>();
 
 		socket.setEncoding("utf-8");
 		socket.on("data", (chunk: string) => {
@@ -345,7 +409,7 @@ function connectSession(socketPath: string): Promise<TestSession> {
 			[lines, buffer] = splitLines(buffer);
 			for (const line of lines) {
 				if (!line.trim()) continue;
-				const parsed = JSON.parse(line) as import("../../../../src/daemon/shared/protocol.js").SocketResponse;
+				const parsed = JSON.parse(line) as SocketResponse;
 				const waiter = waiters.get(parsed.id);
 				if (waiter) {
 					waiters.delete(parsed.id);
@@ -379,32 +443,25 @@ function connectSession(socketPath: string): Promise<TestSession> {
 
 describe("socket-server cooperative cancellation", () => {
 	let socketPath: string;
-	let server: ReturnType<typeof createSocketServer>;
+	let server: Server;
+	let mockPageCount = 0;
 
 	beforeEach(async () => {
 		mockPageCount = 0;
 		vi.mocked(executeCommand).mockReset().mockResolvedValue("ok");
 		socketPath = await createTestSocketPath();
 		server = createSocketServer(socketPath, {
+			browserManager: createFakeBrowserManager(() => mockPageCount),
 			onStop: () => {},
 			onActivity: () => {},
 		});
 
-		await new Promise<void>((resolve, reject) => {
-			server.on("listening", resolve);
-			server.on("error", reject);
-		});
+		await listen(server);
 	});
 
 	afterEach(async () => {
-		server?.close();
-		if (process.platform !== "win32") {
-			try {
-				await unlink(socketPath);
-			} catch {
-				// ignore
-			}
-		}
+		await closeServer(server);
+		await removeSocketFile(socketPath);
 	});
 
 	const loginWait = (id: number, domain = "example.com") =>
@@ -529,6 +586,8 @@ describe("socket-server cooperative cancellation", () => {
 		expect(duplicate.error?.code).toBe("DUPLICATE_REQUEST_ID");
 
 		release();
+		const first = await session.response(1);
+		expect(first.error).toBeUndefined();
 		session.close();
 	});
 });

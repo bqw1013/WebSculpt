@@ -4,7 +4,7 @@ import { createSecretRedactor, redactCommandError } from "../../../infra/secrets
 import type { SecretsService } from "../../../infra/secrets/service.js";
 import type { BrowserCommandRequest } from "../../shared/protocol.js";
 import { logEvent } from "../observability/logger.js";
-import { acquirePage, releasePage, withBrowser } from "./browser-manager.js";
+import type { BrowserManager } from "./browser-manager.js";
 import { type CommandContext, createCommandContext } from "./command-context.js";
 import { closePageBounded, createCommandLifecycle, DEFAULT_CLOSE_TIMEOUT_MS } from "./command-lifecycle.js";
 import {
@@ -20,8 +20,10 @@ const COMMAND_TIMEOUT_MS = process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS
 	? Number(process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS)
 	: 20 * 60 * 1000; // 20 minutes
 
-/** Test seam for the secrets service factory and cleanup bound. */
+/** Dependencies and optional overrides for command execution. */
 export interface ExecuteCommandOptions {
+	/** Browser manager that owns the connection and page pool for this run. */
+	browserManager: BrowserManager;
 	createSecretsService?: () => Promise<SecretsService>;
 	/** Overrides the cleanup page-close bound; used by tests. */
 	closeTimeoutMs?: number;
@@ -59,7 +61,7 @@ function toJsonCompatible(value: unknown): unknown {
 export async function executeCommand(
 	request: BrowserCommandRequest,
 	cancellation: ExecutionCancellation = createExecutionCancellation(),
-	options: ExecuteCommandOptions = {},
+	options: ExecuteCommandOptions,
 ): Promise<unknown> {
 	const policy = resolveBrowserExecutionPolicy(request.command);
 	const redactor = createSecretRedactor();
@@ -79,9 +81,9 @@ export async function executeCommand(
 		// stale-connection retry.
 		const attached = await lifecycle.run(
 			() =>
-				withBrowser(
+				options.browserManager.withBrowser(
 					async (browser) => {
-						const acquired = await acquirePage();
+						const acquired = await options.browserManager.acquirePage();
 						return { browser, page: acquired };
 					},
 					{ shouldRetry: () => cancellation.cause() === null && !lifecycle.isInterrupted() },
@@ -133,7 +135,7 @@ export async function executeCommand(
 			if (policy.pageDisposition === "close" || failure?.interrupted) {
 				cleanupError = await lifecycle.closePage(page);
 			} else {
-				await releasePage(page).catch(() => {});
+				await options.browserManager.releasePage(page).catch(() => {});
 			}
 		}
 	} finally {

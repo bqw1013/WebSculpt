@@ -7,7 +7,7 @@ import {
 } from "../../../infra/secrets/service.js";
 import type { SecretField, ValidationDetail } from "../../../types/index.js";
 import type { ResolvedCommand } from "../../engine/contract.js";
-import { listAllCommands } from "../../engine/registry.js";
+import type { CommandRegistry } from "../../engine/registry.js";
 import { renderOutput } from "../../output/index.js";
 import type { OutputFormat, ValidationErrorResult } from "../../output/types.js";
 import { normalizeRuntime } from "../../runtime/index.js";
@@ -158,8 +158,13 @@ function toCheckResult(results: DomainCheckResult[]): SecretCheckSuccess | Secre
  * reports `SECRETS_UNAVAILABLE` rather than a credential-record problem. The
  * backend is then verified once by `checkAll`; an unavailable backend stops
  * further checks, while one missing domain keeps the other results.
+ *
+ * @param registry - Command registry supplying effective secret declarations
+ * @param domain - Optional domain to restrict checking to
+ * @param options - Override options forwarded to the secrets service factory
  */
 export async function handleSecretCheck(
+	registry: CommandRegistry,
 	domain?: string,
 	options: CreateSecretsServiceOptions = {},
 ): Promise<SecretCheckSuccess | SecretCheckFailure | ValidationErrorResult> {
@@ -170,7 +175,7 @@ export async function handleSecretCheck(
 		return secretFailureResult(error);
 	}
 
-	const { requirements, invalidCommands, details } = buildSecretRequirements(listAllCommands(), domain);
+	const { requirements, invalidCommands, details } = buildSecretRequirements(registry.listAll(), domain);
 	if (details.length > 0) {
 		return validationErrorResult(details, invalidCommands);
 	}
@@ -183,13 +188,13 @@ export async function handleSecretCheck(
 }
 
 /** Registers the `secret check [domain]` sub-command. */
-export function registerSecretCheck(group: Command, format: () => OutputFormat): void {
+export function registerSecretCheck(group: Command, format: () => OutputFormat, registry: CommandRegistry): void {
 	group
 		.command("check [domain]")
 		.description("Verify KeePassXC credentials and required records")
 		.action(async (domain: string | undefined) => {
 			renderOutput<SecretCheckSuccess, SecretCheckFailure | ValidationErrorResult>(
-				await handleSecretCheck(domain),
+				await handleSecretCheck(registry, domain),
 				format(),
 				renderSecretCheckSuccess,
 				renderSecretCheckFailureOutcome,

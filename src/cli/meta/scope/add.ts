@@ -1,13 +1,23 @@
 import type { Command } from "commander";
-import { listAllCommands } from "../../engine/registry.js";
+import type { CommandRegistry } from "../../engine/registry.js";
 import { findScope, readScope, writeScope } from "../../engine/scope.js";
 import { renderOutput } from "../../output/index.js";
 import type { MetaCommandError } from "../../output/types.js";
 import type { ScopeAddResult } from "./render.js";
 import { renderScopeMessage } from "./render.js";
 
-/** Handles the `scope add <identifier>` command. */
-export async function handleScopeAdd(cwd: string, identifier: string): Promise<ScopeAddResult | MetaCommandError> {
+/**
+ * Handles the `scope add <identifier>` command.
+ *
+ * @param registry - Command registry used to expand domain identifiers
+ * @param cwd - Directory whose ancestors are searched for the nearest scope
+ * @param identifier - Domain or explicit domain/action identifier to add
+ */
+export async function handleScopeAdd(
+	registry: CommandRegistry,
+	cwd: string,
+	identifier: string,
+): Promise<ScopeAddResult | MetaCommandError> {
 	const scopePath = findScope(cwd);
 	if (!scopePath) {
 		return {
@@ -25,7 +35,7 @@ export async function handleScopeAdd(cwd: string, identifier: string): Promise<S
 		commandsToAdd.push(identifier);
 	} else {
 		const domain = identifier;
-		const allCommands = listAllCommands();
+		const allCommands = registry.listAll();
 		for (const c of allCommands) {
 			if (c.manifest.domain === domain) {
 				commandsToAdd.push(`${c.manifest.domain}/${c.manifest.action}`);
@@ -52,11 +62,11 @@ export async function handleScopeAdd(cwd: string, identifier: string): Promise<S
 }
 
 /** Registers the `scope add` sub-command. */
-export function registerScopeAdd(group: Command, format: () => "human" | "json"): void {
+export function registerScopeAdd(group: Command, format: () => "human" | "json", registry: CommandRegistry): void {
 	group
 		.command("add <identifier>")
 		.description("Add a command or domain to the current scope")
 		.action(async (identifier: string) => {
-			renderOutput(await handleScopeAdd(process.cwd(), identifier), format(), renderScopeMessage);
+			renderOutput(await handleScopeAdd(registry, process.cwd(), identifier), format(), renderScopeMessage);
 		});
 }

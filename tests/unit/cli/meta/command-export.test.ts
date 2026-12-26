@@ -1,17 +1,14 @@
+import type { Dirent } from "node:fs";
+import type * as FsPromises from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedCommand } from "../../../../src/cli/engine/contract.js";
+import type { CommandRegistry } from "../../../../src/cli/engine/registry.js";
 import { handleCommandExport } from "../../../../src/cli/meta/command/export.js";
 
-// We test the identifier resolution logic by mocking listAllCommands and
-// calling handleCommandExport with a temporary output directory.
-
-vi.mock("../../../../src/cli/engine/registry.js", () => ({
-	listAllCommands: vi.fn(),
-}));
-
 vi.mock("node:fs/promises", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs/promises")>();
+	const actual = await importOriginal<typeof FsPromises>();
 	return {
 		...actual,
 		copyFile: vi.fn().mockResolvedValue(undefined),
@@ -40,10 +37,12 @@ function buildMockCommand(domain: string, action: string, source: "user" | "buil
 	};
 }
 
-import { listAllCommands } from "../../../../src/cli/engine/registry.js";
+const registry = {
+	listAll: vi.fn<() => ResolvedCommand[]>(() => []),
+	find: vi.fn<(domain: string, action: string) => ResolvedCommand | null>(() => null),
+} satisfies CommandRegistry;
 
 describe("handleCommandExport identifier resolution", () => {
-	// Use a temporary directory inside the test temp area
 	const tmpDir = join("/tmp", "websculpt-export-test");
 
 	it("exports all resolved commands when no identifiers are given", async () => {
@@ -52,9 +51,9 @@ describe("handleCommandExport identifier resolution", () => {
 			buildMockCommand("notes", "delete"),
 			buildMockCommand("tasks", "list"),
 		];
-		vi.mocked(listAllCommands).mockReturnValue(mockCmds);
+		registry.listAll.mockReturnValue(mockCmds);
 
-		const result = await handleCommandExport([], { to: tmpDir });
+		const result = await handleCommandExport(registry, [], { to: tmpDir });
 
 		expect(result.success).toBe(true);
 		if (result.success) {
@@ -69,9 +68,9 @@ describe("handleCommandExport identifier resolution", () => {
 			buildMockCommand("notes", "delete"),
 			buildMockCommand("tasks", "list"),
 		];
-		vi.mocked(listAllCommands).mockReturnValue(mockCmds);
+		registry.listAll.mockReturnValue(mockCmds);
 
-		const result = await handleCommandExport(["notes"], { to: tmpDir });
+		const result = await handleCommandExport(registry, ["notes"], { to: tmpDir });
 
 		expect(result.success).toBe(true);
 		if (result.success) {
@@ -81,9 +80,9 @@ describe("handleCommandExport identifier resolution", () => {
 
 	it("exports a single command by domain/action identifier", async () => {
 		const mockCmds = [buildMockCommand("notes", "save"), buildMockCommand("tasks", "list")];
-		vi.mocked(listAllCommands).mockReturnValue(mockCmds);
+		registry.listAll.mockReturnValue(mockCmds);
 
-		const result = await handleCommandExport(["notes/save"], { to: tmpDir });
+		const result = await handleCommandExport(registry, ["notes/save"], { to: tmpDir });
 
 		expect(result.success).toBe(true);
 		if (result.success) {
@@ -98,9 +97,9 @@ describe("handleCommandExport identifier resolution", () => {
 			buildMockCommand("tasks", "list"),
 			buildMockCommand("tasks", "complete"),
 		];
-		vi.mocked(listAllCommands).mockReturnValue(mockCmds);
+		registry.listAll.mockReturnValue(mockCmds);
 
-		const result = await handleCommandExport(["notes/save", "tasks"], { to: tmpDir });
+		const result = await handleCommandExport(registry, ["notes/save", "tasks"], { to: tmpDir });
 
 		expect(result.success).toBe(true);
 		if (result.success) {
@@ -112,9 +111,9 @@ describe("handleCommandExport identifier resolution", () => {
 	});
 
 	it("returns NO_COMMANDS_MATCHED when no commands match any identifier", async () => {
-		vi.mocked(listAllCommands).mockReturnValue([]);
+		registry.listAll.mockReturnValue([]);
 
-		const result = await handleCommandExport(["nonexistent"], { to: tmpDir });
+		const result = await handleCommandExport(registry, ["nonexistent"], { to: tmpDir });
 
 		expect(result.success).toBe(false);
 		if (!result.success) {
@@ -124,9 +123,9 @@ describe("handleCommandExport identifier resolution", () => {
 
 	it("excludes duplicate matches across identifiers", async () => {
 		const mockCmds = [buildMockCommand("notes", "save"), buildMockCommand("notes", "delete")];
-		vi.mocked(listAllCommands).mockReturnValue(mockCmds);
+		registry.listAll.mockReturnValue(mockCmds);
 
-		const result = await handleCommandExport(["notes", "notes/save"], { to: tmpDir });
+		const result = await handleCommandExport(registry, ["notes", "notes/save"], { to: tmpDir });
 
 		expect(result.success).toBe(true);
 		if (result.success) {
@@ -139,13 +138,11 @@ describe("handleCommandExport directory safety", () => {
 	const tmpDir = join("/tmp", "websculpt-export-nonempty");
 
 	it("rejects non-empty target directory", async () => {
-		vi.mocked(listAllCommands).mockReturnValue([buildMockCommand("notes", "save")]);
+		registry.listAll.mockReturnValue([buildMockCommand("notes", "save")]);
 
-		// readdir returns non-empty array, simulating existing directory content
-		const { readdir } = await import("node:fs/promises");
-		vi.mocked(readdir).mockResolvedValueOnce(["existing-file.txt"] as unknown as import("node:fs").Dirent[]);
+		vi.mocked(readdir).mockResolvedValueOnce(["existing-file.txt"] as unknown as Dirent[]);
 
-		const result = await handleCommandExport([], { to: tmpDir });
+		const result = await handleCommandExport(registry, [], { to: tmpDir });
 
 		expect(result.success).toBe(false);
 		if (!result.success) {

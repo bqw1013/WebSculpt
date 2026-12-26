@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import type { ResolvedCommand } from "../../engine/contract.js";
-import { listAllCommands } from "../../engine/registry.js";
+import type { CommandRegistry } from "../../engine/registry.js";
 import { listScopedCommands } from "../../engine/scope.js";
 import { renderOutput } from "../../output/index.js";
 import { type CommandListResult, renderListResult } from "./render.js";
@@ -32,18 +32,32 @@ export function buildCommandListResult(commands: ResolvedCommand[], domain?: str
  * Lists registered commands as a normalized result. Unless `all` is true, the
  * nearest active scope filters the command set first; an exact `domain` filter
  * is applied after scope selection.
+ *
+ * @param registry - Command registry to read commands from
+ * @param all - Whether to bypass scope filtering
+ * @param cwd - Directory whose ancestors are searched for the nearest scope
+ * @param domain - Optional exact domain name to keep
  */
-export function handleCommandList(all = false, cwd = process.cwd(), domain?: string): CommandListResult {
-	return buildCommandListResult(all ? listAllCommands() : listScopedCommands(cwd), domain);
+export function handleCommandList(
+	registry: CommandRegistry,
+	all = false,
+	cwd = process.cwd(),
+	domain?: string,
+): CommandListResult {
+	return buildCommandListResult(all ? registry.listAll() : listScopedCommands(registry, cwd), domain);
 }
 
 /** Registers the `list` sub-command on the given command group. */
-export function registerList(group: Command, format: () => "human" | "json"): void {
+export function registerList(group: Command, format: () => "human" | "json", registry: CommandRegistry): void {
 	group
 		.command("list [domain]")
 		.description("List extension commands (scoped by default)")
 		.option("--all", "Show all commands, bypassing scope filtering")
 		.action(async (domain: string | undefined, options: { all?: boolean }) => {
-			renderOutput(handleCommandList(options.all ?? false, process.cwd(), domain), format(), renderListResult);
+			renderOutput(
+				handleCommandList(registry, options.all ?? false, process.cwd(), domain),
+				format(),
+				renderListResult,
+			);
 		});
 }

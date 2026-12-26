@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { scanCommands } from "../../../../src/cli/engine/command-discovery/scanner.js";
 import type { ResolvedCommand } from "../../../../src/cli/engine/contract.js";
 import { getBuiltinCommandsDir } from "../../../../src/cli/engine/paths.js";
+import type { CommandRegistry } from "../../../../src/cli/engine/registry.js";
 import { filterCommandsByScope, findScope, readScope, writeScope } from "../../../../src/cli/engine/scope.js";
 import { buildCommandDomainsResult } from "../../../../src/cli/meta/command/domains.js";
 import { buildCommandListResult } from "../../../../src/cli/meta/command/list.js";
@@ -106,6 +107,14 @@ function identifiers(commands: ResolvedCommand[]): string[] {
 
 function sortedIdentifiers(commands: ResolvedCommand[]): string[] {
 	return identifiers(commands).sort();
+}
+
+function fakeRegistry(commands: readonly ResolvedCommand[] = []): CommandRegistry {
+	return {
+		listAll: () => [...commands],
+		find: (domain, action) =>
+			commands.find((command) => command.manifest.domain === domain && command.manifest.action === action) ?? null,
+	};
 }
 
 type ErrorCodeResult = { success: true } | { success: false; error: { code: string } };
@@ -331,8 +340,9 @@ describe("scope config persistence", () => {
 describe("scope show", () => {
 	it("reports full visibility when no scope exists", async () => {
 		const root = await createTempDir("websculpt-scope-show-");
+		const registry = fakeRegistry();
 
-		await expect(handleScopeShow(root)).resolves.toEqual({
+		await expect(handleScopeShow(registry, root)).resolves.toEqual({
 			success: true,
 			message: "No scope configured in this directory. All commands are visible.",
 		});
@@ -360,17 +370,18 @@ describe("scope mutation handlers", () => {
 		await writeScopeConfig(root, []);
 		const nested = join(root, "src");
 		await mkdir(nested, { recursive: true });
+		const registry = fakeRegistry();
 
-		await expect(handleScopeAdd(nested, "notes/save")).resolves.toEqual({
+		await expect(handleScopeAdd(registry, nested, "notes/save")).resolves.toEqual({
 			success: true,
 			message: "Added 1 command(s) to scope.",
 		});
-		await expect(handleScopeAdd(root, "notes/save")).resolves.toEqual({
+		await expect(handleScopeAdd(registry, root, "notes/save")).resolves.toEqual({
 			success: true,
 			message: "Added 0 command(s) to scope.",
 		});
-		await handleScopeAdd(root, "notes/delete");
-		await handleScopeAdd(root, "shop/checkout");
+		await handleScopeAdd(registry, root, "notes/delete");
+		await handleScopeAdd(registry, root, "shop/checkout");
 		expect(await readScopeConfig(root)).toEqual({ commands: ["notes/save", "notes/delete", "shop/checkout"] });
 
 		await expect(handleScopeRemove(root, "notes")).resolves.toEqual({
@@ -386,8 +397,9 @@ describe("scope mutation handlers", () => {
 
 	it("reports NO_SCOPE_FOUND when mutating outside a scope", async () => {
 		const root = await createTempDir("websculpt-scope-handler-");
+		const registry = fakeRegistry();
 
-		const addResult = await handleScopeAdd(root, "notes/save");
+		const addResult = await handleScopeAdd(registry, root, "notes/save");
 		const removeResult = await handleScopeRemove(root, "notes");
 
 		expect(addResult.success).toBe(false);

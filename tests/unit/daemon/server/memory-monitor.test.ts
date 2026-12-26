@@ -9,10 +9,6 @@ vi.mock("../../../../src/daemon/server/observability/metrics.js", () => ({
 	recordPeakPages: vi.fn(),
 }));
 
-vi.mock("../../../../src/daemon/server/executor/browser-manager.js", () => ({
-	getOpenPageCount: vi.fn().mockReturnValue(0),
-}));
-
 import {
 	degraded,
 	resetMonitorState,
@@ -21,6 +17,7 @@ import {
 	stopMemoryMonitoring,
 } from "../../../../src/daemon/server/executor/memory-monitor.js";
 import { logEvent } from "../../../../src/daemon/server/observability/logger.js";
+import { recordPeakPages } from "../../../../src/daemon/server/observability/metrics.js";
 
 describe("memory monitor state transitions", () => {
 	beforeEach(() => {
@@ -32,6 +29,7 @@ describe("memory monitor state transitions", () => {
 	afterEach(() => {
 		stopMemoryMonitoring();
 		vi.useRealTimers();
+		vi.restoreAllMocks();
 	});
 
 	it("does nothing when RSS is below warning threshold", () => {
@@ -128,5 +126,30 @@ describe("memory monitor state transitions", () => {
 
 		vi.advanceTimersByTime(60_000);
 		expect(process.memoryUsage).toHaveBeenCalledTimes(2);
+	});
+
+	it("records the open page count returned by the supplied callback on each sample", () => {
+		const getOpenPageCount = vi.fn<() => number>().mockReturnValueOnce(4).mockReturnValueOnce(7);
+		vi.spyOn(process, "memoryUsage").mockReturnValue({ rss: 300 * 1024 * 1024 } as NodeJS.MemoryUsage);
+
+		startMemoryMonitoring(vi.fn(), undefined, getOpenPageCount);
+		expect(getOpenPageCount).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(60_000);
+		expect(getOpenPageCount).toHaveBeenCalledTimes(1);
+		expect(recordPeakPages).toHaveBeenLastCalledWith(4);
+
+		vi.advanceTimersByTime(60_000);
+		expect(getOpenPageCount).toHaveBeenCalledTimes(2);
+		expect(recordPeakPages).toHaveBeenLastCalledWith(7);
+	});
+
+	it("records zero open pages when no page count callback is provided", () => {
+		vi.spyOn(process, "memoryUsage").mockReturnValue({ rss: 300 * 1024 * 1024 } as NodeJS.MemoryUsage);
+
+		startMemoryMonitoring(vi.fn());
+		vi.advanceTimersByTime(60_000);
+
+		expect(recordPeakPages).toHaveBeenCalledWith(0);
 	});
 });

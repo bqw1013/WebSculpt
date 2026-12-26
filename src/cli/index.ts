@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { Command } from "commander";
 import { initStore } from "../infra/store.js";
 import { registerDomainCommands } from "./domains.js";
-import { loadRegistry } from "./engine/registry.js";
+import { createCommandRegistry } from "./engine/registry.js";
 import { WebSculptHelp } from "./help.js";
 import { registerMetaCommands } from "./meta/index.js";
 
@@ -26,10 +26,10 @@ async function main() {
 	program.createHelp = () => new WebSculptHelp();
 	program.option("-f, --format <human|json>", "Output format", "human");
 
-	registerMetaCommands(program);
 	await initStore();
-	await loadRegistry();
-	registerDomainCommands(program);
+	const registry = await createCommandRegistry();
+	registerMetaCommands(program, registry);
+	registerDomainCommands(program, registry);
 
 	program.parse(process.argv);
 }

@@ -2,18 +2,25 @@ import { readdir, rm, rmdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Command } from "commander";
 import { rebuildIndex } from "../../engine/command-discovery/index-persistence.js";
-import { findCommand } from "../../engine/registry.js";
+import type { CommandRegistry } from "../../engine/registry.js";
 import { renderOutput } from "../../output/index.js";
 import type { MetaCommandError } from "../../output/types.js";
 import { type CommandRemoveResult, renderRemoveResult } from "./render.js";
 
-/** Removes a user-defined command and returns a normalized result. */
+/**
+ * Removes a user-defined command and returns a normalized result.
+ *
+ * @param registry - Command registry used to resolve the command
+ * @param domain - Manifest domain of the command
+ * @param action - Manifest action of the command
+ */
 export async function handleCommandRemove(
+	registry: CommandRegistry,
 	domain: string,
 	action: string,
 ): Promise<CommandRemoveResult | MetaCommandError> {
 	try {
-		const resolved = findCommand(domain, action);
+		const resolved = registry.find(domain, action);
 		if (!resolved) {
 			return {
 				success: false,
@@ -65,11 +72,11 @@ export async function handleCommandRemove(
 }
 
 /** Registers the `remove` sub-command on the given command group. */
-export function registerRemove(group: Command, format: () => "human" | "json"): void {
+export function registerRemove(group: Command, format: () => "human" | "json", registry: CommandRegistry): void {
 	group
 		.command("remove <domain> <action>")
 		.description("Remove a user command")
 		.action(async (domain: string, action: string) => {
-			renderOutput(await handleCommandRemove(domain, action), format(), renderRemoveResult);
+			renderOutput(await handleCommandRemove(registry, domain, action), format(), renderRemoveResult);
 		});
 }

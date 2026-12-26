@@ -1,68 +1,21 @@
-import { unlinkSync } from "node:fs";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getDaemonStateDir, getSocketPath } from "../shared/paths.js";
 import { DAEMON_LIMITS } from "./config/limits.js";
-import { closeBrowser, drainPagePool, getOpenPageCount } from "./executor/browser-manager.js";
-import {
-	degraded,
-	restartPending,
-	setRestartPending,
-	startMemoryMonitoring,
-	stopMemoryMonitoring,
-} from "./executor/memory-monitor.js";
+import { createBrowserManager } from "./executor/browser-manager.js";
+import { degraded, restartPending, setRestartPending, startMemoryMonitoring } from "./executor/memory-monitor.js";
 import { createSocketServer, getExecutionCount } from "./executor/socket-server.js";
-import { closeLogger, initLogger, logEvent } from "./observability/logger.js";
-import { flushMetrics, recordPeakPages, recordPeakRss } from "./observability/metrics.js";
+import { createGracefulShutdown } from "./graceful-shutdown.js";
+import { initLogger, logEvent } from "./observability/logger.js";
+import { recordPeakPages, recordPeakRss } from "./observability/metrics.js";
 
 export { DAEMON_LIMITS } from "./config/limits.js";
 
-let server: ReturnType<typeof createSocketServer>;
-let isShuttingDown = false;
-
-export async function gracefulShutdown(reason: string = "stop"): Promise<void> {
-	if (isShuttingDown) {
-		return;
-	}
-	isShuttingDown = true;
-
-	try {
-		stopMemoryMonitoring();
-
-		logEvent("INFO", "daemon_shutdown", { reason });
-
-		// Flush metrics before cleanup so the session summary is persisted.
-		await flushMetrics(reason);
-
-		// Delete state file first so stale PID is never left on disk,
-		// regardless of which subsequent step hangs or fails.
-		try {
-			await unlink(join(getDaemonStateDir(), "daemon.json"));
-		} catch {
-			// Ignore if the state file does not exist or is not writable.
-		}
-
-		try {
-			await closeBrowser();
-		} catch {
-			// Ignore browser close errors during shutdown.
-		}
-		try {
-			server?.close(() => {
-				process.exit(0);
-			});
-		} catch {
-			// Ignore server close errors.
-		}
-		closeLogger();
-		// Force exit if server close hangs.
-		setTimeout(() => process.exit(0), 5000);
-	} finally {
-		isShuttingDown = false;
-	}
-}
-
 async function main(): Promise<void> {
+	const browserManager = createBrowserManager();
+	let server: ReturnType<typeof createSocketServer> | undefined;
+	const shutdown = createGracefulShutdown({ browserManager, getServer: () => server });
+
 	const stateDir = getDaemonStateDir();
 	await mkdir(stateDir, { recursive: true });
 
@@ -81,12 +34,13 @@ async function main(): Promise<void> {
 	}
 
 	server = createSocketServer(socketPath, {
-		onStop: () => gracefulShutdown("stop"),
+		browserManager,
+		onStop: () => shutdown.shutdown("stop"),
 		onActivity: () => {
 			if (getExecutionCount() >= DAEMON_LIMITS.restartAfterExecutions) {
 				setRestartPending(true);
 			}
-			recordPeakPages(getOpenPageCount());
+			recordPeakPages(browserManager.getOpenPageCount());
 			recordPeakRss(Math.round(process.memoryUsage().rss / 1024 / 1024));
 		},
 		isRestartPending: () => restartPending,
@@ -94,21 +48,9 @@ async function main(): Promise<void> {
 	});
 
 	startMemoryMonitoring(
-		() => {
-			if (isShuttingDown) {
-				return;
-			}
-			isShuttingDown = true;
-
-			try {
-				unlinkSync(join(getDaemonStateDir(), "daemon.json"));
-			} catch {
-				// Ignore errors during emergency cleanup.
-			}
-			logEvent("ERROR", "daemon_shutdown", { reason: "memory_emergency" });
-			process.exit(1);
-		},
-		() => drainPagePool(),
+		() => shutdown.emergencyShutdown(),
+		() => browserManager.drainPagePool(),
+		() => browserManager.getOpenPageCount(),
 	);
 
 	// Persist daemon state so CLI processes can discover this instance.
@@ -123,12 +65,12 @@ async function main(): Promise<void> {
 			process.exit(0);
 		}
 		console.error("Server error:", err);
-		gracefulShutdown("error");
+		void shutdown.shutdown("error");
 	});
 
 	// Graceful shutdown on termination signals.
-	process.on("SIGTERM", () => gracefulShutdown("signal"));
-	process.on("SIGINT", () => gracefulShutdown("signal"));
+	process.on("SIGTERM", () => void shutdown.shutdown("signal"));
+	process.on("SIGINT", () => void shutdown.shutdown("signal"));
 
 	// Uncaught exceptions are logged and the daemon keeps running instead of
 	// crashing the shared process. A single request-level error — including a

@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Scope, ScopeConfig } from "../types/scope.js";
 import type { ResolvedCommand } from "./contract.js";
-import { listAllCommands } from "./registry.js";
+import type { CommandRegistry } from "./registry.js";
 
 const SCOPE_FILE_NAME = "scope.json";
 const SCOPE_DIR_NAME = ".websculpt";
@@ -76,12 +76,15 @@ export function filterCommandsByScope(commands: ResolvedCommand[], cwd: string):
 }
 
 /**
- * Filters the cached command registry against the nearest active scope's
- * whitelist. Without a scope, or with one whose shape is invalid, every cached
- * command is returned; whitelist entries without an installed command are dropped.
+ * Filters the registry's commands against the nearest active scope's whitelist.
+ * Without a scope, or with one whose shape is invalid, every command is
+ * returned; whitelist entries without an installed command are dropped.
+ *
+ * @param registry - Command registry providing the resolved command set
+ * @param cwd - Directory whose ancestors are searched for the nearest scope
  */
-export function listScopedCommands(cwd: string): ResolvedCommand[] {
-	return filterCommandsByScope(listAllCommands(), cwd);
+export function listScopedCommands(registry: CommandRegistry, cwd: string): ResolvedCommand[] {
+	return filterCommandsByScope(registry.listAll(), cwd);
 }
 
 function isScopeConfig(value: unknown): value is ScopeConfig {
