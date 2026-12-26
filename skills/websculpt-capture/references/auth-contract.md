@@ -14,10 +14,10 @@
 
 ## 2. 多方式登录参数约定
 
-同一平台同时提供多种登录入口时，统一通过 `--method` 与 `--wait` 控制命令面；仅有一条入口的平台可省略 `--method`。`auth-status` 与 `logout` 不接受这两个参数。
+同一平台同时提供多种登录入口时，应将页面实际提供的可用方式与第三方入口纳入 `--method` / `--provider` 统一控制；仅有一条入口的平台可省略 `--method`。`auth-status` 与 `logout` 不接受这些参数。
 
-- **`--method`（`string`，可选）**：取值限定为 `password` / `sso` / `sms` / `qr` / `email`，**不设 `auto`**。不传时使用 `manifest.json` 中声明的 `default`；一次调用只走一条路径，失败**禁止**自动 fallback 到其他方式。
-- **`--provider`（`string`，可选，仅对 `--method sso` 生效）**：同一平台提供多个第三方授权入口（如 `google` / `github` / `apple`）时使用，默认取 `manifest.json` 的 `default`；支持 `manual`（仅打开登录页由用户自选）。失败**禁止**自动切换其他 Provider；不支持的值抛 `INVALID_PARAM` 并列出 `supported providers: ...`。
+- **`--method`（`string`，可选）**：取值限定为 `password` / `sso` / `sms` / `qr` / `email`，**不设 `auto`**。不传时使用 `manifest.json` 中声明的 `default`；一次调用只走一条路径，失败**禁止**自动 fallback 到其他方式。选中具体方式后应自动切入对应登录视图。
+- **`--provider`（`string`，可选，仅对 `--method sso` 生效）**：同一平台提供多个第三方授权入口（如 `google` / `github` / `apple`）时使用，默认取 `manifest.json` 的 `default`；支持 `manual`（仅打开登录页由用户自选）。传具体 Provider 时应自动跳转至该 Provider 的授权页；失败**禁止**自动切换其他 Provider；不支持的值抛 `INVALID_PARAM` 并列出 `supported providers: ...`。
 - **`--wait`（`type: "boolean"`）**：保持页面并等待人工完成验证，建议在命令层显式传 `timeoutMs: 300000`（5 分钟，覆盖引擎默认 120s）。**仅限真正需要人工输入凭据或过验证的场景**（人工输密码/2FA、验证码/滑块/人机校验、扫码、短信/邮件动态码、第三方 SSO 授权确认）；对这类方式，不带 `--wait` 时只打开登录页并返回 `MANUAL_LOGIN_REQUIRED` + `loginUrl`。
 - **凭据与错误处理**：
   - 多入口平台中，仅 `password` 依赖账密，其他方式不依赖，因此 `manifest.secrets` 应放进 `optional`，由命令按 `--method` 检查，避免非账密方式受密码库校验阻断。
