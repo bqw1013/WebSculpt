@@ -175,8 +175,10 @@ describe("socket-server page limit", () => {
 				cwd: "/home/user/project",
 				command: { domain: "test", action: "cmd" },
 			},
-			expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
-			{ browserManager },
+			{
+				browserManager,
+				cancellation: expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
+			},
 		);
 	});
 
@@ -217,7 +219,7 @@ describe("socket-server page limit", () => {
 
 	it("aborts a running command when its client disconnects", async () => {
 		const aborted = vi.fn();
-		vi.mocked(executeCommand).mockImplementationOnce((_request, cancellation) => {
+		vi.mocked(executeCommand).mockImplementationOnce((_request, { cancellation }) => {
 			return new Promise((_resolve, reject) => {
 				cancellation.disconnect.addEventListener(
 					"abort",
@@ -270,11 +272,10 @@ describe("socket-server page limit", () => {
 
 			expect(JSON.parse(limitedResponse).error?.code).toBe("DAEMON_PAGE_LIMIT");
 			expect(JSON.parse(allowedResponse).error).toBeUndefined();
-			expect(executeCommand).toHaveBeenCalledWith(
-				expect.objectContaining({ commandPath: "/tmp/test.js" }),
-				expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
-				{ browserManager: secondManager },
-			);
+			expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({ commandPath: "/tmp/test.js" }), {
+				browserManager: secondManager,
+				cancellation: expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
+			});
 		} finally {
 			await closeServer(secondServer);
 			await removeSocketFile(secondPath);
@@ -382,8 +383,10 @@ describe("socket-server login serialization", () => {
 		expect(started).toBe(1);
 		expect(executeCommand).toHaveBeenCalledWith(
 			expect.objectContaining({ command: { domain: "example.com", action: "login" } }),
-			expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
-			{ browserManager },
+			{
+				browserManager,
+				cancellation: expect.objectContaining({ cooperative: expect.any(AbortSignal) }),
+			},
 		);
 		await first;
 	});
@@ -474,7 +477,7 @@ describe("socket-server cooperative cancellation", () => {
 			releaseFirst = resolve;
 		});
 		let calls = 0;
-		vi.mocked(executeCommand).mockImplementation(async (_request, cancellation) => {
+		vi.mocked(executeCommand).mockImplementation(async (_request, { cancellation }) => {
 			calls++;
 			if (calls === 1) {
 				await firstGate;

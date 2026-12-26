@@ -118,7 +118,7 @@ describe("executeCommand lifecycle", () => {
 		const hangingPath = join(tempDir, "hang.js");
 		writeFileSync(hangingPath, "export default async (page) => await page.evaluate(() => {});", "utf-8");
 
-		await expect(executeCommand(browserRequest(hangingPath), undefined, { browserManager })).rejects.toThrow(
+		await expect(executeCommand(browserRequest(hangingPath), { browserManager })).rejects.toThrow(
 			"Command execution timed out",
 		);
 	});
@@ -128,7 +128,7 @@ describe("executeCommand lifecycle", () => {
 		writeFileSync(hangingPath, "export default async (page) => await page.evaluate(() => {});", "utf-8");
 		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(browserRequest(hangingPath), cancellation, { browserManager });
+		const execution = executeCommand(browserRequest(hangingPath), { browserManager, cancellation });
 		await vi.waitFor(() => expect(mockPage.evaluate).toHaveBeenCalled());
 		cancellation.cancel("disconnect");
 
@@ -141,7 +141,7 @@ describe("executeCommand lifecycle", () => {
 		const neverPath = join(tempDir, "never.js");
 		writeFileSync(neverPath, "export default async () => await new Promise(() => {});", "utf-8");
 
-		await expect(executeCommand(browserRequest(neverPath), undefined, { browserManager })).rejects.toMatchObject({
+		await expect(executeCommand(browserRequest(neverPath), { browserManager })).rejects.toMatchObject({
 			code: "COMMAND_TIMEOUT",
 		});
 		expect(mockPage.close).toHaveBeenCalled();
@@ -153,7 +153,7 @@ describe("executeCommand lifecycle", () => {
 		writeFileSync(neverPath, "export default async () => await new Promise(() => {});", "utf-8");
 		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(browserRequest(neverPath), cancellation, { browserManager });
+		const execution = executeCommand(browserRequest(neverPath), { browserManager, cancellation });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		cancellation.cancel("disconnect");
 
@@ -166,7 +166,7 @@ describe("executeCommand lifecycle", () => {
 		const cwdPath = join(tempDir, "cwd-cmd.js");
 		writeFileSync(cwdPath, "export default async (page, params, cwd) => cwd;", "utf-8");
 
-		const result = await executeCommand(browserRequest(cwdPath, { cwd: "/custom/cwd" }), undefined, {
+		const result = await executeCommand(browserRequest(cwdPath, { cwd: "/custom/cwd" }), {
 			browserManager,
 		});
 		expect(result).toBe("/custom/cwd");
@@ -176,7 +176,7 @@ describe("executeCommand lifecycle", () => {
 		const quickPath = join(tempDir, "quick.js");
 		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
 
-		const result = await executeCommand(browserRequest(quickPath), undefined, { browserManager });
+		const result = await executeCommand(browserRequest(quickPath), { browserManager });
 
 		expect(result).toBe("ok");
 		expect(browserManager.releasePage).toHaveBeenCalledWith(mockPage);
@@ -187,7 +187,7 @@ describe("executeCommand lifecycle", () => {
 		const loginPath = join(tempDir, "login.js");
 		writeFileSync(loginPath, "export default async () => 'ok';", "utf-8");
 
-		const result = await executeCommand(browserRequest(loginPath, { action: "login" }), undefined, {
+		const result = await executeCommand(browserRequest(loginPath, { action: "login" }), {
 			browserManager,
 		});
 
@@ -200,9 +200,9 @@ describe("executeCommand lifecycle", () => {
 		const loginPath = join(tempDir, "login-fail.js");
 		writeFileSync(loginPath, "export default async () => { throw new Error('login failed'); };", "utf-8");
 
-		await expect(
-			executeCommand(browserRequest(loginPath, { action: "login" }), undefined, { browserManager }),
-		).rejects.toThrow("login failed");
+		await expect(executeCommand(browserRequest(loginPath, { action: "login" }), { browserManager })).rejects.toThrow(
+			"login failed",
+		);
 		expect(mockPage.close).toHaveBeenCalled();
 		expect(browserManager.releasePage).not.toHaveBeenCalled();
 	});
@@ -213,7 +213,7 @@ describe("executeCommand lifecycle", () => {
 		vi.mocked(mockPage.close).mockRejectedValueOnce(new Error("close failed"));
 
 		await expect(
-			executeCommand(browserRequest(loginPath, { action: "login" }), undefined, { browserManager }),
+			executeCommand(browserRequest(loginPath, { action: "login" }), { browserManager }),
 		).rejects.toMatchObject({ code: "COMMAND_EXECUTION_ERROR" });
 	});
 
@@ -223,7 +223,7 @@ describe("executeCommand lifecycle", () => {
 		vi.mocked(mockPage.close).mockRejectedValueOnce(new Error("close failed"));
 
 		await expect(
-			executeCommand(browserRequest(loginPath, { action: "login" }), undefined, { browserManager }),
+			executeCommand(browserRequest(loginPath, { action: "login" }), { browserManager }),
 		).rejects.toMatchObject({ code: "COMMAND_EXECUTION_ERROR" });
 		expect(logEvent).toHaveBeenCalledWith("ERROR", "command_cleanup_failed", { message: "close failed" });
 	});
@@ -233,9 +233,9 @@ describe("executeCommand lifecycle", () => {
 		writeFileSync(loginPath, "export default async () => { throw new Error('login failed'); };", "utf-8");
 		vi.mocked(mockPage.close).mockRejectedValueOnce(new Error("close failed"));
 
-		await expect(
-			executeCommand(browserRequest(loginPath, { action: "login" }), undefined, { browserManager }),
-		).rejects.toThrow("login failed");
+		await expect(executeCommand(browserRequest(loginPath, { action: "login" }), { browserManager })).rejects.toThrow(
+			"login failed",
+		);
 	});
 
 	it("bounds a hanging authentication page close", { timeout: 5000 }, async () => {
@@ -245,7 +245,7 @@ describe("executeCommand lifecycle", () => {
 
 		const startedAt = Date.now();
 		await expect(
-			executeCommand(browserRequest(loginPath, { action: "login" }), undefined, {
+			executeCommand(browserRequest(loginPath, { action: "login" }), {
 				browserManager,
 				closeTimeoutMs: 50,
 			}),
@@ -268,7 +268,7 @@ describe("executeCommand lifecycle", () => {
 		} as unknown as Page;
 		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(browserRequest(quickPath), cancellation, { browserManager });
+		const execution = executeCommand(browserRequest(quickPath), { browserManager, cancellation });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		cancellation.cancel("cooperative");
 
@@ -292,7 +292,7 @@ describe("executeCommand lifecycle", () => {
 		} as unknown as Page;
 		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(browserRequest(quickPath), cancellation, { browserManager });
+		const execution = executeCommand(browserRequest(quickPath), { browserManager, cancellation });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		cancellation.cancel("cooperative");
 
@@ -308,11 +308,10 @@ describe("executeCommand lifecycle", () => {
 		writeFileSync(waitPath, "export default async () => await new Promise(() => {});", "utf-8");
 		const cancellation = createExecutionCancellation();
 
-		const execution = executeCommand(
-			browserRequest(waitPath, { action: "login", params: { wait: "true" } }),
+		const execution = executeCommand(browserRequest(waitPath, { action: "login", params: { wait: "true" } }), {
+			browserManager,
 			cancellation,
-			{ browserManager },
-		);
+		});
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		cancellation.cancel("cooperative");
 
@@ -324,7 +323,7 @@ describe("executeCommand lifecycle", () => {
 		writeFileSync(quickPath, "export default async () => 'ok';", "utf-8");
 		vi.mocked(browserManager.acquirePage).mockReturnValue(new Promise(() => {}));
 
-		await expect(executeCommand(browserRequest(quickPath), undefined, { browserManager })).rejects.toMatchObject({
+		await expect(executeCommand(browserRequest(quickPath), { browserManager })).rejects.toMatchObject({
 			code: "COMMAND_TIMEOUT",
 		});
 	});
@@ -342,7 +341,7 @@ describe("executeCommand lifecycle", () => {
 		};
 		browserManager = createFakeBrowserManager({ withBrowser });
 
-		await expect(executeCommand(browserRequest(quickPath), undefined, { browserManager })).rejects.toMatchObject({
+		await expect(executeCommand(browserRequest(quickPath), { browserManager })).rejects.toMatchObject({
 			code: "COMMAND_TIMEOUT",
 		});
 		expect(shouldRetry?.()).toBe(false);
@@ -363,11 +362,9 @@ describe("executeCommand lifecycle", () => {
 		].join("\n");
 		writeFileSync(cmdPath, code, "utf-8");
 
-		const result = await executeCommand(
-			browserRequest(cmdPath, { params: { output: outputFile }, cwd: outputDir }),
-			undefined,
-			{ browserManager },
-		);
+		const result = await executeCommand(browserRequest(cmdPath, { params: { output: outputFile }, cwd: outputDir }), {
+			browserManager,
+		});
 
 		expect(result).toBe("written");
 		const expectedPath = join(outputDir, outputFile);
@@ -420,7 +417,7 @@ describe("executeCommand credential context", () => {
 		);
 
 		const createSecretsService = vi.fn();
-		const result = await executeCommand(browserRequest(commandPath), undefined, {
+		const result = await executeCommand(browserRequest(commandPath), {
 			browserManager,
 			createSecretsService,
 		});
@@ -435,11 +432,10 @@ describe("executeCommand credential context", () => {
 			.fn()
 			.mockResolvedValue(fakeSecretsService(async () => ({ status: "ok", values: {}, missing: [] })));
 
-		const result = await executeCommand(
-			browserRequest(commandPath, { secrets: { optional: ["username"] } }),
-			undefined,
-			{ browserManager, createSecretsService },
-		);
+		const result = await executeCommand(browserRequest(commandPath, { secrets: { optional: ["username"] } }), {
+			browserManager,
+			createSecretsService,
+		});
 
 		expect(result).toBe("ok");
 	});
@@ -464,7 +460,6 @@ describe("executeCommand credential context", () => {
 
 		const result = await executeCommand(
 			browserRequest(commandPath, { secrets: { required: ["username", "password"] } }),
-			undefined,
 			{ browserManager, createSecretsService },
 		);
 
@@ -489,11 +484,10 @@ describe("executeCommand credential context", () => {
 				fakeSecretsService(async () => ({ status: "ok", values: { password: PASSWORD }, missing: [] })),
 			);
 
-		const execution = executeCommand(
-			browserRequest(commandPath, { secrets: { required: ["password"] } }),
-			undefined,
-			{ browserManager, createSecretsService },
-		);
+		const execution = executeCommand(browserRequest(commandPath, { secrets: { required: ["password"] } }), {
+			browserManager,
+			createSecretsService,
+		});
 
 		await expect(execution).rejects.toMatchObject({ code: "AUTH_REQUIRED", message: "login failed for ***" });
 	});
@@ -505,11 +499,10 @@ describe("executeCommand credential context", () => {
 		);
 		const createSecretsService = vi.fn();
 
-		const execution = executeCommand(
-			browserRequest(commandPath, { secrets: { optional: ["username"] } }),
-			undefined,
-			{ browserManager, createSecretsService },
-		);
+		const execution = executeCommand(browserRequest(commandPath, { secrets: { optional: ["username"] } }), {
+			browserManager,
+			createSecretsService,
+		});
 
 		await expect(execution).rejects.toMatchObject({ code: "COMMAND_EXECUTION_ERROR" });
 		expect(createSecretsService).not.toHaveBeenCalled();
@@ -526,7 +519,6 @@ describe("executeCommand credential context", () => {
 
 		const execution = executeCommand(
 			browserRequest(commandPath, { domain: "example.com", secrets: { required: ["password"] } }),
-			undefined,
 			{ browserManager, createSecretsService },
 		);
 
@@ -548,11 +540,10 @@ describe("executeCommand credential context", () => {
 				.fn()
 				.mockResolvedValue(fakeSecretsService(async () => ({ status: "ok", values: {}, missing: [field] })));
 
-			const result = await executeCommand(
-				browserRequest(commandPath, { secrets: { optional: [field] } }),
-				undefined,
-				{ browserManager, createSecretsService },
-			);
+			const result = await executeCommand(browserRequest(commandPath, { secrets: { optional: [field] } }), {
+				browserManager,
+				createSecretsService,
+			});
 
 			expect(result).toBeUndefined();
 		},

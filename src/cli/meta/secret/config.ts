@@ -10,7 +10,7 @@ import {
 	renderSecretConfigClear,
 	renderSecretConfigSet,
 	renderSecretConfigShow,
-	type SecretCheckFailure,
+	type SecretCommandFailure,
 	type SecretConfigClearResult,
 	type SecretConfigSetResult,
 	type SecretConfigShowResult,
@@ -39,7 +39,7 @@ export interface SecretConfigOptions {
  */
 export async function handleSecretConfigShow(
 	options: SecretConfigOptions = {},
-): Promise<SecretConfigShowResult | SecretCheckFailure> {
+): Promise<SecretConfigShowResult | SecretCommandFailure> {
 	try {
 		const config = await readSecretsConfig(options.configPath);
 		if (config === null) {
@@ -70,7 +70,7 @@ export interface SecretConfigSetInput extends SecretsConfigUpdate {
 export async function handleSecretConfigSet(
 	input: SecretConfigSetInput,
 	options: SecretConfigOptions = {},
-): Promise<SecretConfigSetResult | SecretCheckFailure> {
+): Promise<SecretConfigSetResult | SecretCommandFailure> {
 	const { verify = true, ...update } = input;
 	try {
 		const existing = await readSecretsConfig(options.configPath);
@@ -113,7 +113,7 @@ export async function handleSecretConfigSet(
  */
 export async function handleSecretConfigClear(
 	options: SecretConfigOptions = {},
-): Promise<SecretConfigClearResult | SecretCheckFailure> {
+): Promise<SecretConfigClearResult | SecretCommandFailure> {
 	try {
 		const cleared = await clearSecretsConfig(options.configPath);
 		const result: SecretConfigClearResult = { success: true, cleared };

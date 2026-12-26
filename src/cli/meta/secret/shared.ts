@@ -1,6 +1,6 @@
 import { isSecretError } from "../../../infra/secrets/types.js";
 import { SECRET_FIELDS, type SecretField } from "../../../types/index.js";
-import type { SecretCheckFailure } from "./render.js";
+import type { SecretCommandFailure } from "./render.js";
 
 /** Orders credential fields as username, password, totp regardless of input order. */
 export function orderSecretFields(fields: Iterable<SecretField>): SecretField[] {
@@ -19,7 +19,7 @@ export function compareSecretDomains(left: string, right: string): number {
  * Only safe location metadata (domain/field) is copied; messages from the
  * secrets layer never contain field values.
  */
-export function secretFailureResult(error: unknown): SecretCheckFailure {
+export function secretFailureResult(error: unknown): SecretCommandFailure {
 	if (isSecretError(error)) {
 		return {
 			success: false,

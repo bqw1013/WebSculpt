@@ -24,6 +24,8 @@ const COMMAND_TIMEOUT_MS = process.env.WEBSCULPT_TEST_COMMAND_TIMEOUT_MS
 export interface ExecuteCommandOptions {
 	/** Browser manager that owns the connection and page pool for this run. */
 	browserManager: BrowserManager;
+	/** Cancellation handle for this run; defaults to a fresh handle. */
+	cancellation?: ExecutionCancellation;
 	createSecretsService?: () => Promise<SecretsService>;
 	/** Overrides the cleanup page-close bound; used by tests. */
 	closeTimeoutMs?: number;
@@ -58,11 +60,8 @@ function toJsonCompatible(value: unknown): unknown {
  * pages of interrupted runs are closed within the cleanup bound instead of
  * returning to the pool.
  */
-export async function executeCommand(
-	request: BrowserCommandRequest,
-	cancellation: ExecutionCancellation = createExecutionCancellation(),
-	options: ExecuteCommandOptions,
-): Promise<unknown> {
+export async function executeCommand(request: BrowserCommandRequest, options: ExecuteCommandOptions): Promise<unknown> {
+	const { cancellation = createExecutionCancellation() } = options;
 	const policy = resolveBrowserExecutionPolicy(request.command);
 	const redactor = createSecretRedactor();
 	const lifecycle = createCommandLifecycle({

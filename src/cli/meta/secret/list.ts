@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import { type CreateSecretsServiceOptions, createSecretsService } from "../../../infra/secrets/service.js";
 import { renderOutput } from "../../output/index.js";
 import type { OutputFormat } from "../../output/types.js";
-import { renderSecretList, type SecretCheckFailure, type SecretListResult } from "./render.js";
+import { renderSecretList, type SecretCommandFailure, type SecretListResult } from "./render.js";
 import { compareSecretDomains, orderSecretFields, secretFailureResult } from "./shared.js";
 
 /**
@@ -12,7 +12,7 @@ import { compareSecretDomains, orderSecretFields, secretFailureResult } from "./
  */
 export async function handleSecretList(
 	options: CreateSecretsServiceOptions = {},
-): Promise<SecretListResult | SecretCheckFailure> {
+): Promise<SecretListResult | SecretCommandFailure> {
 	try {
 		const service = await createSecretsService(options);
 		const entries = await service.list();

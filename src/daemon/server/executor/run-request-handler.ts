@@ -143,7 +143,7 @@ async function handleRunRequest(
 	try {
 		const policy = resolveBrowserExecutionPolicy(request.command);
 		const data = await executionQueue.run(policy.serializationKey, cancellation, () =>
-			executeCommand(request, cancellation, { browserManager: options.browserManager }),
+			executeCommand(request, { browserManager: options.browserManager, cancellation }),
 		);
 		executionSuccess = true;
 		logEvent("INFO", "req_end", { method: "run", duration_ms: Date.now() - startTime, success: true });

@@ -31,19 +31,22 @@ export interface SecretCheckSuccess {
 	}>;
 }
 
-/**
- * Result shape for a failed `secret check` or `secret list`.
- * `backend` and `results` are present only when per-domain results are available.
- */
-export interface SecretCheckFailure {
-	success: false;
-	backend?: "keepassxc";
+/** Normalized failure returned by a secret command; location metadata is optional. */
+export interface SecretCommandFailure extends MetaCommandError {
 	error: {
 		code: string;
 		message: string;
 		domain?: string;
 		field?: SecretField;
 	};
+}
+
+/**
+ * Result shape for a failed `secret check`.
+ * `backend` and `results` are present when per-domain results are available.
+ */
+export interface SecretCheckFailure extends SecretCommandFailure {
+	backend?: "keepassxc";
 	results?: SecretCheckEntry[];
 }
 
