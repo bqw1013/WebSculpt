@@ -281,9 +281,9 @@ playwright-cli -s=<session> goto about:blank
 
 This encourages Chrome to release the previous page's rendering process, V8 Heap, and GPU textures, and is lighter than `tab-new` / `tab-close`. After buffering, you can directly use `goto <url>` to continue the next task; **no re-attachment is needed**.
 
-### Serial execution: keep exactly one self-created tab at a time
+### Single-session serial execution: keep one self-created tab per session
 
-Browser operations must execute serially. At any moment, only one AI self-created page is allowed to exist; opening multiple pages in parallel is prohibited. Parallel pages not only increase Chrome rendering process overhead (**every command**, including read-only commands like `tab-list`, executes a `headerSnapshot()` poll on all existing tabs), but also appear to the target site as concurrent requests, easily triggering anti-bot measures and account risk controls.
+Browser operations within a single explore session must execute serially, keeping only one self-created page at a time instead of opening multiple pages concurrently in the same session. Opening extra tabs increases Chrome rendering overhead and sends concurrent requests to the same target site, which can trigger anti-bot or account risk controls. Separate tasks or subagents can explore different targets in parallel using their own distinct `-s=<session>` names; sessions are isolated and do not overwrite each other.
 
 - **Maintain exactly one self-created tab per explore session.** Do not open a new tab before closing the old one — switch pages via `goto` on the current tab, or close the current tab first, then create a new one.
 - Prefer the current tab of this session; do not rely on global indexes returned by `tab-list`.

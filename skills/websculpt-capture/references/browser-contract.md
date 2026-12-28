@@ -34,7 +34,7 @@ manifest 中已声明 `default` 的参数，不要在代码中写 fallback（如
 
 Browser runtime 在 daemon 的 Node.js 进程中执行。daemon 通过 `connectOverCDP` 连接用户已有的 Chrome 或 Edge 实例，不会启动新浏览器，也不使用无头模式；连接是惰性的，仅在首次执行 browser runtime 命令时才会尝试建立。此连接与 explore 阶段使用的 `@playwright/cli` 相互独立，不共享 attach 会话。
 
-命令加载后，daemon 为其创建一个位于浏览器默认上下文中的新 `page` 并注入命令函数。该页面复用用户的登录态、Cookie 和 LocalStorage；命令执行完成后由 daemon 自动关闭，因此命令代码不应自行关闭 `page`。
+命令加载后，daemon 从内置页面池为本次执行分配独立 `page` 并注入命令函数。该页面复用用户的登录态、Cookie 和 LocalStorage，执行完成后由 daemon 自动重置回收或关闭，因此命令代码不应自行关闭 `page`。不同命令调用之间页面隔离，daemon 原生支持多命令并发执行，仅同域名的 `login`/`logout` 写认证操作会自动排队串行。
 
 daemon 通过动态 `import()` 加载命令模块，并用时间戳查询参数绕过 ESM 缓存，修改 `command.js` 后重新执行即可生效。命令执行超时为 20 分钟（错误码 `COMMAND_TIMEOUT`），不是 5 秒；5 秒仅是 daemon 自身优雅关闭的兜底超时，与命令执行无关。
 
