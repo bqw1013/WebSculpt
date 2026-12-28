@@ -163,4 +163,4 @@ When intervening, explain: what has been completed, what obstacle was encountere
 
 - Prohibited from installing or using `playwright` (official library), `puppeteer`, `selenium`, or other browser automation tools. Unified under the project-designated `@playwright/cli`.
 - Prohibited from executing any `playwright-cli` commands or browser operations before confirming `guide.md` has been read.
-- Prohibited from opening multiple self-created tabs simultaneously within a single explore session; operations inside a session must execute serially with exactly one self-created page at a time. Separate tasks or subagents may explore in parallel using distinct `-s=<session>` names without interfering with one another (see guide.md for details).
+- Prohibited from opening multiple self-created tabs simultaneously within a single explore session; operations inside a session must execute serially with exactly one self-created page at a time. Separate tasks run in parallel with distinct `-s=<session>` names (see guide.md for details).

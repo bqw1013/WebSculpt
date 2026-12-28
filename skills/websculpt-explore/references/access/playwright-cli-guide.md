@@ -283,7 +283,7 @@ playwright-cli -s=<session> goto about:blank
 
 ### 单会话串行：每个 session 只保留 1 个自建标签页
 
-单个 explore session 内的浏览器操作须串行执行，同一时刻只保留 1 个自建页面，避免在当前会话内并发开多页。多开标签页不仅增大 Chrome 渲染进程开销，也会对同一目标站点形成并发请求而触发风控；跨任务或不同子代理可通过各自独立的 `-s=<session>` 并行探索不同目标，彼此隔离、不会互相覆盖。
+单个 explore session 内的浏览器操作须串行执行，同一时刻只保留 1 个自建页面，避免在当前会话内并发开多页。多开标签页不仅增大 Chrome 渲染进程开销，也会对同一目标站点形成并发请求而触发风控；不同任务可通过各自独立的 `-s=<session>` 隔离并行。
 
 - **每个 explore session 只维护 1 个自建标签页。** 禁止先开新页再关旧页——切换页面一律在当前 tab 上 `goto`，或先关闭当前 tab 再新建。
 - 优先使用当前 session 的 current tab，不依赖 `tab-list` 返回的全局 index。
