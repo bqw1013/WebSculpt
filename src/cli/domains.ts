@@ -3,10 +3,12 @@ import type { CommandErrorPayload } from "../infra/command-error.js";
 import type { CommandParameter, CommandRuntime } from "../types/index.js";
 import { effectiveParameterType } from "../types/index.js";
 import type { ResolvedCommand } from "./engine/contract.js";
+import type { ExecutionFailure, ExecutionSuccess } from "./engine/execution/orchestrator.js";
 import { executeCommand } from "./engine/execution/orchestrator.js";
 import type { CommandRegistry } from "./engine/registry.js";
 import { listScopedCommands } from "./engine/scope.js";
 import { formatSecretDeclarationLines, printJson } from "./output/formatters.js";
+import { renderOutput } from "./output/index.js";
 import { RUNTIME_SYSTEM_PREREQUISITES } from "./runtime/index.js";
 
 /** Groups resolved commands by their manifest domain. */
@@ -156,18 +158,12 @@ export function registerDomainCommands(program: Command, registry: CommandRegist
 				const result = await executeCommand(command, args);
 				const effectiveFormat = resolveEffectiveFormat(program);
 
-				if (!result.success) {
-					if (effectiveFormat === "human") {
-						renderCommandFailure(result.error);
-					} else {
-						printJson(result);
-					}
-					if (result.error.code === "MANUAL_LOGIN_REQUIRED" && result.error.reason === "aborted") {
-						// 128 + SIGINT: conventional exit status for an interrupted wait.
-						process.exitCode = 130;
-					}
-				} else {
-					printJson(result);
+				renderOutput<ExecutionSuccess, ExecutionFailure>(result, effectiveFormat, printJson, (failure) =>
+					renderCommandFailure(failure.error),
+				);
+				if (!result.success && result.error.code === "MANUAL_LOGIN_REQUIRED" && result.error.reason === "aborted") {
+					// 128 + SIGINT: conventional exit status for an interrupted wait.
+					process.exitCode = 130;
 				}
 			});
 

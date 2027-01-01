@@ -151,6 +151,31 @@ describe("registerDomainCommands output", () => {
 		process.exitCode = undefined;
 	});
 
+	it("sets exit code 1 for a failed command in json mode", async () => {
+		vi.mocked(executeCommand).mockResolvedValue(failure({ code: "NOT_FOUND", message: "missing" }) as never);
+		const program = buildProgram([]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login"]);
+
+		expect(printJson).toHaveBeenCalled();
+		expect(process.exitCode).toBe(1);
+	});
+
+	it("leaves exit code unset for a successful command", async () => {
+		vi.mocked(executeCommand).mockResolvedValue({
+			success: true,
+			command: "demo/login",
+			data: { loggedIn: true },
+			meta: { duration: 1, finishedAt: "2026-01-01T00:00:00.000Z" },
+		} as never);
+		const program = buildProgram([]);
+
+		await program.parseAsync(["node", "websculpt", "demo", "login"]);
+
+		expect(printJson).toHaveBeenCalled();
+		expect(process.exitCode).toBeUndefined();
+	});
+
 	it("sets exit code 130 for an aborted manual login", async () => {
 		vi.mocked(executeCommand).mockResolvedValue(
 			failure({ code: "MANUAL_LOGIN_REQUIRED", message: "pending", reason: "aborted" }) as never,
@@ -180,6 +205,7 @@ describe("registerDomainCommands output", () => {
 		expect(consoleError).toHaveBeenCalledWith("MANUAL_LOGIN_REQUIRED: pending");
 		expect(consoleError).toHaveBeenCalledWith("Reason: timeout");
 		expect(consoleError).toHaveBeenCalledWith("Login URL: https://example.com/login");
+		expect(process.exitCode).toBe(1);
 		consoleError.mockRestore();
 	});
 });

@@ -77,6 +77,36 @@ describe("command registry", () => {
 			expect(runPayload.data.value).toBe("auto");
 		});
 
+		it("returns exit code 1 when an installed user command fails", async () => {
+			const homeDir = await createIsolatedHome();
+			tempDirs.push(homeDir);
+
+			await installUserCommandPackage(homeDir, {
+				code: 'export default async function() {\n  const error = new Error("missing target");\n  error.code = "NOT_FOUND";\n  throw error;\n}\n',
+				manifest: {
+					action: "fail",
+					description: "Fail with a domain error",
+					domain: "test",
+					id: "test-fail",
+					parameters: [],
+					runtime: "node",
+					requiresBrowser: false,
+				},
+			});
+
+			const runResult = await runCli(["test", "fail"], homeDir);
+			const runPayload = parseJsonOutput<{
+				success: boolean;
+				error?: { code: string; message: string };
+			}>(runResult.stdout);
+
+			expect(runResult.exitCode).toBe(1);
+			expect(runPayload).toMatchObject({
+				success: false,
+				error: { code: "NOT_FOUND", message: "missing target" },
+			});
+		});
+
 		it("passes boolean flags as true and omitted flags as false", async () => {
 			const homeDir = await createIsolatedHome();
 			tempDirs.push(homeDir);

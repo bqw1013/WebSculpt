@@ -91,11 +91,13 @@ Extension commands can be created through two paths:
 
 Execution results are output in JSON by default, facilitating programmatic and AI consumption; both success and failure include structured fields (such as `success`, `data`, `error`, `code`, `meta`, etc.).
 
-A failure `error` keeps only the unified code, message, and allowlisted extension fields (such as `domain`/`field` for `SECRET_NOT_FOUND` and `loginUrl`/`reason` for `MANUAL_LOGIN_REQUIRED`). When `login --wait` is cooperatively cancelled by the first `Ctrl+C`, it returns `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"` and the process exit code is `130`; a run cancelled by the caller through the daemon `cancel` protocol returns `COMMAND_CANCELLED` (the CLI itself sends a cancel only for `login --wait`).
+An extension command that fails (`success: false`) exits with code `1`; a successful command (including an empty result with `success: true`) exits with code `0`. A failure `error` keeps only the unified code, message, and allowlisted extension fields (such as `domain`/`field` for `SECRET_NOT_FOUND` and `loginUrl`/`reason` for `MANUAL_LOGIN_REQUIRED`). When `login --wait` is cooperatively cancelled by the first `Ctrl+C`, it returns `MANUAL_LOGIN_REQUIRED` with `reason: "aborted"` and the process exit code is `130`; a run cancelled by the caller through the daemon `cancel` protocol returns `COMMAND_CANCELLED` (the CLI itself sends a cancel only for `login --wait`).
 
 ### Meta commands
 
 Default output is human-readable text (such as concise lists, status prompts), and can be switched to structured JSON via global options:
+
+Meta commands also exit with code `1` on failure.
 
 ```bash
 websculpt --format json <meta-command>    # or -f json

@@ -91,11 +91,13 @@ Builtin 命令的物理位置在 `src/cli/builtin/<domain>/<action>/`，结构�
 
 执行结果默认以 JSON 格式输出，便于程序化和 AI 消费；成功与失败均包含结构化字段（如 `success`、`data`、`error`、`code`、`meta` 等）。
 
-失败结果中的 `error` 只保留统一错误码、消息和白名单扩展字段（如 `SECRET_NOT_FOUND` 的 `domain`/`field`、`MANUAL_LOGIN_REQUIRED` 的 `loginUrl`/`reason`）。`login --wait` 被第一次 `Ctrl+C` 协作取消时返回 `MANUAL_LOGIN_REQUIRED`、`reason: "aborted"`，进程退出码为 `130`；调用方通过 daemon 协议 `cancel` 取消其他 run 时返回 `COMMAND_CANCELLED`（CLI 自身只对 `login --wait` 发送取消）。
+扩展命令执行失败（`success: false`）时进程退出码为 `1`；成功（包括空结果、`success: true`）时为 `0`。失败结果中的 `error` 只保留统一错误码、消息和白名单扩展字段（如 `SECRET_NOT_FOUND` 的 `domain`/`field`、`MANUAL_LOGIN_REQUIRED` 的 `loginUrl`/`reason`）。`login --wait` 被第一次 `Ctrl+C` 协作取消时返回 `MANUAL_LOGIN_REQUIRED`、`reason: "aborted"`，进程退出码为 `130`；调用方通过 daemon 协议 `cancel` 取消其他 run 时返回 `COMMAND_CANCELLED`（CLI 自身只对 `login --wait` 发送取消）。
 
 ### Meta 命令
 
 默认以人类可读的文本输出（如简洁列表、状态提示），可通过全局选项切换为结构化 JSON：
+
+Meta 命令失败时同样以退出码 `1` 结束。
 
 ```bash
 websculpt --format json <meta-command>    # 或 -f json
